@@ -1192,8 +1192,11 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     // Auto-hide controller when playing (respects user-selected auto-hide delay)
-    LaunchedEffect(isControllerVisible, viewModel.isPlaying, isSeeking, proState.controlsAutoHideSec) {
-        if (isControllerVisible && viewModel.isPlaying && !isSeeking && proState.controlsAutoHideSec > 0) {
+    LaunchedEffect(isControllerVisible, viewModel.isPlaying, isSeeking, isScreenLocked, proState.controlsAutoHideSec) {
+        if (isControllerVisible && isScreenLocked) {
+            delay(3200L)
+            isControllerVisible = false
+        } else if (isControllerVisible && viewModel.isPlaying && !isSeeking && proState.controlsAutoHideSec > 0) {
             delay(proState.controlsAutoHideSec * 1000L)
             isControllerVisible = false
         }
@@ -1828,25 +1831,33 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (isScreenLocked) {
-                        // Locked Mode (available in BOTH Portrait and Fullscreen)
+                        // Locked Mode: tiny floating pill inside a guaranteed 48.dp touch target
                         Box(modifier = Modifier.fillMaxSize()) {
-                            Box(
+                            IconButton(
+                                onClick = {
+                                    isScreenLocked = false
+                                    isControllerVisible = true
+                                },
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
-                                    .padding(start = 24.dp)
-                                    .size(52.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                                    .clickable { isScreenLocked = false },
-                                contentAlignment = Alignment.Center
+                                    .padding(start = 14.dp)
+                                    .testTag("player_unlock_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = "Unlock Screen",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.70f))
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = "Unlock Screen",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
                     } else if (isFullscreen) {
@@ -2731,7 +2742,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         onClick = {
                                             val activity = context as? android.app.Activity
                                             if (activity != null) {
-                                                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                                                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                                 com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, false)
                                             }
                                         },
@@ -4410,22 +4421,15 @@ private fun OnlineDoubleTapFeedbackOverlay(
                                 Icons.Filled.Replay10,
                                 contentDescription = "Rewind",
                                 tint = Color.White,
-                                modifier = Modifier.size(46.dp)
+                                modifier = Modifier.size(24.dp)
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = doubleTapActionText ?: "-10s",
                                 color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
                             )
-                            if (doubleTapCumulativeSec >= 20) {
-                                Text(
-                                    text = "Tap for -10s more",
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSize = 10.sp
-                                )
-                            }
                         }
                     }
                 }
@@ -4437,7 +4441,7 @@ private fun OnlineDoubleTapFeedbackOverlay(
                             .align(Alignment.CenterEnd)
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(Color.Transparent, Color.White.copy(alpha = 0.22f))
+                                    listOf(Color.Transparent, Color.White.copy(alpha = 0.16f))
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -4447,48 +4451,32 @@ private fun OnlineDoubleTapFeedbackOverlay(
                                 Icons.Filled.Forward10,
                                 contentDescription = "Forward",
                                 tint = Color.White,
-                                modifier = Modifier.size(46.dp)
+                                modifier = Modifier.size(24.dp)
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = doubleTapActionText ?: "+10s",
                                 color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
                             )
-                            if (doubleTapCumulativeSec >= 20) {
-                                Text(
-                                    text = "Tap for +10s more",
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSize = 10.sp
-                                )
-                            }
                         }
                     }
                 }
                 "center" -> {
                     Box(
                         modifier = Modifier
-                            .size(80.dp)
+                            .size(50.dp)
                             .align(Alignment.Center)
-                            .background(Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(20.dp)),
+                            .background(Color.Black.copy(alpha = 0.68f), shape = RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                if (isPlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                                contentDescription = "Play/Pause Toggle",
-                                tint = Color.White,
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Text(
-                                text = doubleTapActionText ?: "",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                        }
+                        Icon(
+                            if (isPlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            contentDescription = "Play/Pause Toggle",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                 }
             }
@@ -5860,9 +5848,12 @@ fun OfflinePlayerScreen(
     }
 
     // Auto-hide controller (respects global auto-hide timeout)
-    LaunchedEffect(isOfflineControllerVisible, isOfflinePlaying, isOfflineSeeking, offlineGlobalPrefs.playerAutoHideSeconds) {
+    LaunchedEffect(isOfflineControllerVisible, isOfflinePlaying, isOfflineSeeking, isOfflineScreenLocked, offlineGlobalPrefs.playerAutoHideSeconds) {
         val hideSec = offlineGlobalPrefs.playerAutoHideSeconds
-        if (isOfflineControllerVisible && isOfflinePlaying && !isOfflineSeeking && hideSec > 0) {
+        if (isOfflineControllerVisible && isOfflineScreenLocked) {
+            delay(3200L)
+            isOfflineControllerVisible = false
+        } else if (isOfflineControllerVisible && isOfflinePlaying && !isOfflineSeeking && hideSec > 0) {
             delay(hideSec * 1000L)
             isOfflineControllerVisible = false
         }
@@ -6161,16 +6152,9 @@ fun OfflinePlayerScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Filled.Replay10, contentDescription = "Rewind", tint = Color.White, modifier = Modifier.size(46.dp))
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(text = offlineDoubleTapText ?: "-10s", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                                if (offlineDoubleTapCumulativeSec >= 20) {
-                                    Text(
-                                        text = "Tap for -10s more",
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        fontSize = 10.sp
-                                    )
-                                }
+                                Icon(Icons.Filled.Replay10, contentDescription = "Rewind", tint = Color.White, modifier = Modifier.size(24.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(text = offlineDoubleTapText ?: "-10s", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -6182,48 +6166,32 @@ fun OfflinePlayerScreen(
                                 .align(Alignment.CenterEnd)
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(Color.Transparent, Color.White.copy(alpha = 0.22f))
+                                    listOf(Color.Transparent, Color.White.copy(alpha = 0.16f))
                                 )
                             ),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Filled.Forward10, contentDescription = "Forward", tint = Color.White, modifier = Modifier.size(46.dp))
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(text = offlineDoubleTapText ?: "+10s", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                                if (offlineDoubleTapCumulativeSec >= 20) {
-                                    Text(
-                                        text = "Tap for +10s more",
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        fontSize = 10.sp
-                                    )
-                                }
+                                Icon(Icons.Filled.Forward10, contentDescription = "Forward", tint = Color.White, modifier = Modifier.size(24.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(text = offlineDoubleTapText ?: "+10s", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                     "center" -> {
                         Box(
                             modifier = Modifier
-                                .size(80.dp)
+                                .size(50.dp)
                                 .align(Alignment.Center)
-                                .background(Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(20.dp)),
+                                .background(Color.Black.copy(alpha = 0.68f), shape = RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    if (isOfflinePlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                                    contentDescription = "Play/Pause",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(40.dp)
-                                )
-                                Text(
-                                    text = offlineDoubleTapText ?: "",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp
-                                )
-                            }
+                            Icon(
+                                if (isOfflinePlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                contentDescription = "Play/Pause",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                     }
                 }
@@ -6273,25 +6241,33 @@ fun OfflinePlayerScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             if (isOfflineScreenLocked) {
-                // Locked Fullscreen Mode
+                // Locked Fullscreen Mode: tiny pill inside 48.dp touch target
                 Box(modifier = Modifier.fillMaxSize()) {
-                    Box(
+                    IconButton(
+                        onClick = {
+                            isOfflineScreenLocked = false
+                            isOfflineControllerVisible = true
+                        },
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(start = 24.dp)
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                            .clickable { isOfflineScreenLocked = false },
-                        contentAlignment = Alignment.Center
+                            .padding(start = 14.dp)
+                            .testTag("offline_player_unlock_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = "Unlock Screen",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.70f))
+                                .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Unlock Screen",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             } else {

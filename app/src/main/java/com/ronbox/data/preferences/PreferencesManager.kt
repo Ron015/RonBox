@@ -68,7 +68,7 @@ class PreferencesManager(context: Context) {
             PROVIDER_ANILIST -> "AniList"
             PROVIDER_HIANIME -> "HiAnime"
             PROVIDER_CONSUMET -> "Consumet"
-            PROVIDER_MANGADEX -> "MangaDex"
+            PROVIDER_MANGADEX -> "Manga (Multi)"
             PROVIDER_CASTLE -> "Castle"
             PROVIDER_MXPLAYER -> "MX Player"
             PROVIDER_PIKASHOW -> "PikaShow"

@@ -468,10 +468,10 @@ fun GestureIndicatorHud(
 
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color.Black.copy(alpha = 0.78f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
-                .padding(horizontal = 14.dp, vertical = 7.dp),
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -479,13 +479,13 @@ fun GestureIndicatorHud(
                     imageVector = icon,
                     contentDescription = null,
                     tint = themeColor,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(13.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Box(
                     modifier = Modifier
-                        .width(76.dp)
-                        .height(4.dp)
+                        .width(50.dp)
+                        .height(2.5.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(Color.White.copy(alpha = 0.22f))
                 ) {
@@ -497,11 +497,11 @@ fun GestureIndicatorHud(
                             .background(themeColor)
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = valueText,
+                    text = if (isBoost) "$gestureIndicatorValue%+" else "$gestureIndicatorValue%",
                     color = themeColor,
-                    fontSize = 12.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
             }

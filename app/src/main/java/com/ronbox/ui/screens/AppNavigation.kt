@@ -977,19 +977,20 @@ fun MainContent(viewModel: MovieViewModel) {
         }
     }
 
-    LaunchedEffect(viewModel.isMusic) {
-        if (viewModel.isMusic && activeTab == "settings") {
+    LaunchedEffect(viewModel.isMusic, viewModel.isMangaDex) {
+        if ((viewModel.isMusic || viewModel.isMangaDex) && activeTab == "settings") {
             activeTab = "home"
         }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         val showMusicShell = viewModel.isMusic && activeTab != "settings" && !isForceUpdateActive
-        if (viewModel.isMusic && activeTab == "settings") {
+        val showMangaShell = viewModel.isMangaDex && activeTab != "settings" && !isForceUpdateActive
+        if ((viewModel.isMusic || viewModel.isMangaDex) && activeTab == "settings") {
             BackHandler { activeTab = "home" }
         }
         val isTopLevelTab = activeTab in listOf("home", "search", "livetv", "download")
-        val showChromeBars = !showMusicShell && viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying
+        val showChromeBars = !showMusicShell && !showMangaShell && viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying
 
         Scaffold(
             containerColor = ObsidianDark,
@@ -1016,11 +1017,15 @@ fun MainContent(viewModel: MovieViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(if (viewModel.isLiveTvPlaying || showMusicShell) PaddingValues(0.dp) else innerPadding)
+                    .padding(if (viewModel.isLiveTvPlaying || showMusicShell || showMangaShell) PaddingValues(0.dp) else innerPadding)
             ) {
                 if (showMusicShell) {
                     com.ronbox.ui.music.MusicRootShell(
                         movieViewModel = viewModel,
+                        onOpenSettings = { activeTab = "settings" }
+                    )
+                } else if (showMangaShell) {
+                    com.ronbox.ui.manga.MangaRootShell(
                         onOpenSettings = { activeTab = "settings" }
                     )
                 } else {

@@ -1252,6 +1252,15 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 val resume = partFile.exists() && DirectCheckpointStore.read(partFile) != null
                 var lastUiUpdateMs = 0L
+                var lastNotifUpdateMs = 0L
+                com.ronbox.util.AppNotificationHelper.showDownloadProgressNotification(
+                    context = context,
+                    downloadId = downloadId,
+                    title = title,
+                    progress = 0,
+                    downloadedBytes = if (partFile.exists()) partFile.length() else 0L,
+                    totalBytes = 0L
+                )
                 val result = engine.download(
                     url = url,
                     headers = headers,
@@ -1273,6 +1282,17 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                                 } else it
                             }
                         }
+                        if (now - lastNotifUpdateMs >= 650L) {
+                            lastNotifUpdateMs = now
+                            com.ronbox.util.AppNotificationHelper.showDownloadProgressNotification(
+                                context = context,
+                                downloadId = downloadId,
+                                title = title,
+                                progress = progress.progressPercent,
+                                downloadedBytes = progress.downloadedBytes,
+                                totalBytes = progress.totalBytes
+                            )
+                        }
                     }
                 )
 
@@ -1280,6 +1300,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     is DirectResult.Completed -> {
                         finalizeWithCastleAudio(downloadId, partFile, targetFile, headers)
                         removeJobRow(downloadId)
+                        com.ronbox.util.AppNotificationHelper.showDownloadCompleteNotification(context, downloadId, title)
                         withContext(Dispatchers.Main) {
                             removeInAppRow(downloadId)
                             scanDownloadedFiles()
@@ -1291,6 +1312,15 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                             shouldRelaunch = true
                         } else {
                             updateJobState(downloadId, "PAUSED", result.downloadedBytes)
+                            com.ronbox.util.AppNotificationHelper.showDownloadProgressNotification(
+                                context = context,
+                                downloadId = downloadId,
+                                title = title,
+                                progress = inAppDownloads.firstOrNull { it.id == downloadId }?.progress ?: 0,
+                                downloadedBytes = result.downloadedBytes,
+                                totalBytes = inAppDownloads.firstOrNull { it.id == downloadId }?.totalBytes ?: 0L,
+                                isPaused = true
+                            )
                             withContext(Dispatchers.Main) {
                                 inAppDownloads = inAppDownloads.map {
                                     if (it.id == downloadId) {
@@ -1303,11 +1333,13 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     is DirectResult.Cancelled -> {
                         // User cancel already removed the row + artifacts; just drop the UI row.
                         removeJobRow(downloadId)
+                        com.ronbox.util.AppNotificationHelper.cancelDownloadNotification(context, downloadId)
                         withContext(Dispatchers.Main) { removeInAppRow(downloadId) }
                     }
                     is DirectResult.Failed -> {
                         // KEEP part + checkpoint: the download stays resumable.
                         failJobRow(downloadId, result.downloadedBytes)
+                        com.ronbox.util.AppNotificationHelper.showDownloadFailedNotification(context, downloadId, title, result.reason)
                         android.util.Log.e("DownloadsViewModel", "Direct download failed for $title: ${result.reason}")
                         withContext(Dispatchers.Main) {
                             inAppDownloads = inAppDownloads.map {
@@ -1321,6 +1353,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (_: kotlinx.coroutines.CancellationException) {
                 updateJobState(downloadId, "PAUSED", pausedBytesFor(downloadId))
+                com.ronbox.util.AppNotificationHelper.cancelDownloadNotification(context, downloadId)
                 withContext(Dispatchers.Main) {
                     inAppDownloads = inAppDownloads.map {
                         if (it.id == downloadId) it.copy(status = android.app.DownloadManager.STATUS_PAUSED) else it
@@ -1329,6 +1362,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: Exception) {
                 android.util.Log.e("DownloadsViewModel", "Direct MP4 download failed for $title", e)
                 failJobRow(downloadId, pausedBytesFor(downloadId))
+                com.ronbox.util.AppNotificationHelper.showDownloadFailedNotification(context, downloadId, title, e.message.orEmpty())
                 withContext(Dispatchers.Main) {
                     inAppDownloads = inAppDownloads.map {
                         if (it.id == downloadId) it.copy(status = android.app.DownloadManager.STATUS_FAILED) else it
@@ -1603,6 +1637,15 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 // 4. Transfer via the checkpointed engine. Never deletes the part file on entry.
                 val engine = HlsDownloadEngine(fetcher)
                 var lastUiUpdateMs = 0L
+                var lastNotifUpdateMs = 0L
+                com.ronbox.util.AppNotificationHelper.showDownloadProgressNotification(
+                    context = context,
+                    downloadId = downloadId,
+                    title = title,
+                    progress = 0,
+                    downloadedBytes = if (partFile.exists()) partFile.length() else 0L,
+                    totalBytes = 0L
+                )
                 val result = engine.download(
                     mediaPlaylistUrl = mediaUrl,
                     segmentUrls = segments,
@@ -1625,6 +1668,17 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                                 } else it
                             }
                         }
+                        if (now - lastNotifUpdateMs >= 650L) {
+                            lastNotifUpdateMs = now
+                            com.ronbox.util.AppNotificationHelper.showDownloadProgressNotification(
+                                context = context,
+                                downloadId = downloadId,
+                                title = title,
+                                progress = progress.progressPercent,
+                                downloadedBytes = progress.downloadedBytes,
+                                totalBytes = progress.totalBytes
+                            )
+                        }
                     }
                 )
 
@@ -1632,6 +1686,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     is HlsDownloadEngine.Result.Completed -> {
                         finalizeWithCastleAudio(downloadId, partFile, targetFile, headers)
                         removeJobRow(downloadId)
+                        com.ronbox.util.AppNotificationHelper.showDownloadCompleteNotification(context, downloadId, title)
                         withContext(Dispatchers.Main) {
                             removeInAppRow(downloadId)
                             scanDownloadedFiles()
@@ -1643,6 +1698,15 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                             shouldRelaunch = true
                         } else {
                             updateJobState(downloadId, "PAUSED", result.downloadedBytes)
+                            com.ronbox.util.AppNotificationHelper.showDownloadProgressNotification(
+                                context = context,
+                                downloadId = downloadId,
+                                title = title,
+                                progress = inAppDownloads.firstOrNull { it.id == downloadId }?.progress ?: 0,
+                                downloadedBytes = result.downloadedBytes,
+                                totalBytes = inAppDownloads.firstOrNull { it.id == downloadId }?.totalBytes ?: 0L,
+                                isPaused = true
+                            )
                             withContext(Dispatchers.Main) {
                                 inAppDownloads = inAppDownloads.map {
                                     if (it.id == downloadId) {
@@ -1654,11 +1718,13 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     is HlsDownloadEngine.Result.Cancelled -> {
                         removeJobRow(downloadId)
+                        com.ronbox.util.AppNotificationHelper.cancelDownloadNotification(context, downloadId)
                         withContext(Dispatchers.Main) { removeInAppRow(downloadId) }
                     }
                     is HlsDownloadEngine.Result.Failed -> {
                         // KEEP part + checkpoint: the download stays resumable.
                         failJobRow(downloadId, result.downloadedBytes)
+                        com.ronbox.util.AppNotificationHelper.showDownloadFailedNotification(context, downloadId, title, result.reason)
                         android.util.Log.e("DownloadsViewModel", "HLS download failed for $title: ${result.reason}")
                         withContext(Dispatchers.Main) {
                             inAppDownloads = inAppDownloads.map {
@@ -1672,6 +1738,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (_: kotlinx.coroutines.CancellationException) {
                 updateJobState(downloadId, "PAUSED", pausedBytesFor(downloadId))
+                com.ronbox.util.AppNotificationHelper.cancelDownloadNotification(context, downloadId)
                 withContext(Dispatchers.Main) {
                     inAppDownloads = inAppDownloads.map {
                         if (it.id == downloadId) it.copy(status = android.app.DownloadManager.STATUS_PAUSED) else it
@@ -1680,6 +1747,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: Exception) {
                 android.util.Log.e("DownloadsViewModel", "HLS download failed for $title", e)
                 failJobRow(downloadId, pausedBytesFor(downloadId))
+                com.ronbox.util.AppNotificationHelper.showDownloadFailedNotification(context, downloadId, title, e.message.orEmpty())
                 withContext(Dispatchers.Main) {
                     inAppDownloads = inAppDownloads.map {
                         if (it.id == downloadId) it.copy(status = android.app.DownloadManager.STATUS_FAILED) else it
@@ -1706,8 +1774,20 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         resumePendingIds.remove(id)
         pausedInAppDownloads[id] = true
         pauseJobRow(id)
+        val item = inAppDownloads.firstOrNull { it.id == id }
         inAppDownloads = inAppDownloads.map {
             if (it.id == id) it.copy(status = android.app.DownloadManager.STATUS_PAUSED, reason = 0) else it
+        }
+        if (item != null) {
+            com.ronbox.util.AppNotificationHelper.showDownloadProgressNotification(
+                context = getApplication(),
+                downloadId = id,
+                title = item.title,
+                progress = item.progress,
+                downloadedBytes = item.downloadedBytes,
+                totalBytes = item.totalBytes,
+                isPaused = true
+            )
         }
     }
 
@@ -1745,6 +1825,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         inAppDownloadJobs.remove(id)
         val partFile = inAppPartFiles.remove(id)
         removeJobRow(id)
+        com.ronbox.util.AppNotificationHelper.cancelDownloadNotification(getApplication(), id)
         if (partFile != null) cleanupCancelArtifacts(partFile)
         inAppDownloads = inAppDownloads.filter { it.id != id }
         activeDownloads = activeDownloads.filter { it.id != id }
@@ -1759,6 +1840,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         inAppDownloadJobs.remove(id)
         val partFile = inAppPartFiles.remove(id)
         removeJobRow(id)
+        com.ronbox.util.AppNotificationHelper.cancelDownloadNotification(context, id)
         if (partFile != null) cleanupCancelArtifacts(partFile)
         inAppDownloads = inAppDownloads.filter { it.id != id }
         activeDownloads = activeDownloads.filter { it.id != id }

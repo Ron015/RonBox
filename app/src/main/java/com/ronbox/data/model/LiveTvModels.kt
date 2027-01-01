@@ -81,3 +81,13 @@ data class FallbackKeyPair(
     @Json(name = "keyId") val keyId: String? = null,
     @Json(name = "key") val key: String? = null
 )
+
+data class LiveVideoTrackItem(
+    val label: String,
+    val height: Int,
+    val bitrate: Int,
+    val isSelected: Boolean,
+    val trackGroup: androidx.media3.common.TrackGroup? = null,
+    val trackIndex: Int = 0
+)
+

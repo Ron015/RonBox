@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.zIndex
@@ -30,6 +31,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1661,10 +1663,13 @@ fun UnifiedLiveTvPlayerDialog(
     var isLocked by remember { mutableStateOf(false) }
     var resizeMode by remember { mutableStateOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT) }
 
-    // Stream info & audio tracks
+    // Stream info, video quality & audio tracks
     var videoResolution by remember { mutableStateOf<String?>(null) }
     var availableAudioTracks by remember { mutableStateOf<List<LiveAudioTrackItem>>(emptyList()) }
     var showAudioDialog by remember { mutableStateOf(false) }
+    var availableVideoTracks by remember { mutableStateOf<List<LiveVideoTrackItem>>(emptyList()) }
+    var selectedVideoQualityLabel by remember { mutableStateOf("Auto") }
+    var showQualityDialog by remember { mutableStateOf(false) }
 
 
     // Channel surfing calculation
@@ -1759,8 +1764,11 @@ fun UnifiedLiveTvPlayerDialog(
     }
 
     // Auto-hide controls after 4.5s
-    LaunchedEffect(areControlsVisible, isPlayingStream, showChannelDrawer, showAudioDialog, isLocked) {
-        if (areControlsVisible && isPlayingStream && !showChannelDrawer && !showAudioDialog && !isLocked) {
+    LaunchedEffect(areControlsVisible, isPlayingStream, showChannelDrawer, showAudioDialog, showQualityDialog, isLocked) {
+        if (areControlsVisible && isLocked) {
+            kotlinx.coroutines.delay(3200)
+            areControlsVisible = false
+        } else if (areControlsVisible && isPlayingStream && !showChannelDrawer && !showAudioDialog && !showQualityDialog && !isLocked) {
             kotlinx.coroutines.delay(4500)
             areControlsVisible = false
         }
@@ -1808,6 +1816,8 @@ fun UnifiedLiveTvPlayerDialog(
 
             override fun onTracksChanged(tracks: Tracks) {
                 val audioList = mutableListOf<LiveAudioTrackItem>()
+                val videoCandidates = mutableListOf<LiveVideoTrackItem>()
+                val hasVideoOverride = exoPlayer.trackSelectionParameters.overrides.keys.any { it.type == C.TRACK_TYPE_VIDEO }
                 for (group in tracks.groups) {
                     if (group.type == C.TRACK_TYPE_AUDIO) {
                         val trackGroup = group.mediaTrackGroup
@@ -1837,9 +1847,54 @@ fun UnifiedLiveTvPlayerDialog(
                                 )
                             )
                         }
+                    } else if (group.type == C.TRACK_TYPE_VIDEO) {
+                        val trackGroup = group.mediaTrackGroup
+                        for (i in 0 until trackGroup.length) {
+                            if (!group.isTrackSupported(i)) continue
+                            val format = trackGroup.getFormat(i)
+                            val h = format.height.coerceAtLeast(0)
+                            val br = format.bitrate.coerceAtLeast(0)
+                            if (h <= 0 && br <= 0) continue
+                            val baseLabel = when {
+                                h >= 2160 -> "2160p 4K"
+                                h >= 1440 -> "1440p QHD"
+                                h >= 1080 -> "1080p FHD"
+                                h >= 720 -> "720p HD"
+                                h >= 480 -> "480p SD"
+                                h > 0 -> "${h}p"
+                                else -> "${br / 1000} kbps"
+                            }
+                            videoCandidates.add(
+                                LiveVideoTrackItem(
+                                    label = baseLabel,
+                                    height = h,
+                                    bitrate = br,
+                                    isSelected = hasVideoOverride && group.isTrackSelected(i),
+                                    trackGroup = trackGroup,
+                                    trackIndex = i
+                                )
+                            )
+                        }
                     }
                 }
                 availableAudioTracks = audioList
+                val dedupedVideo = videoCandidates
+                    .sortedWith(compareByDescending<LiveVideoTrackItem> { it.height }.thenByDescending { it.bitrate })
+                    .distinctBy { "${it.height}_${it.bitrate / 150_000}" }
+                availableVideoTracks = if (dedupedVideo.isNotEmpty()) {
+                    listOf(
+                        LiveVideoTrackItem(
+                            label = "Auto",
+                            height = 0,
+                            bitrate = 0,
+                            isSelected = !hasVideoOverride,
+                            trackGroup = null,
+                            trackIndex = 0
+                        )
+                    ) + dedupedVideo
+                } else emptyList()
+                val activeOverride = availableVideoTracks.firstOrNull { it.trackGroup != null && it.isSelected }
+                selectedVideoQualityLabel = activeOverride?.label ?: "Auto"
             }
         }
 
@@ -2329,26 +2384,37 @@ fun UnifiedLiveTvPlayerDialog(
                 }
             }
 
-            // Locked Screen Floating Unlock Button
+            // Locked Screen Floating Unlock Pill (tiny visual inside 48dp touch target)
             if (isLocked) {
                 AnimatedVisibility(
                     visible = areControlsVisible,
                     enter = fadeIn(),
                     exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.TopStart)
+                    modifier = Modifier.align(Alignment.CenterStart)
                 ) {
-                    Box(
+                    IconButton(
+                        onClick = {
+                            isLocked = false
+                            areControlsVisible = true
+                        },
                         modifier = Modifier
-                            .padding(20.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(Color.Black.copy(alpha = 0.75f))
-                            .clickable { isLocked = false }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .padding(start = 12.dp)
+                            .testTag("livetv_unlock_button")
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = CinematicRed, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Screen Locked (Tap to Unlock)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.Lock,
+                                contentDescription = "Unlock Screen",
+                                tint = CinematicRed,
+                                modifier = Modifier.size(15.dp)
+                            )
                         }
                     }
                 }
@@ -2445,6 +2511,28 @@ fun UnifiedLiveTvPlayerDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                // Video Quality Picker Button (AnyFilm sr2/dr2 parity)
+                                if (availableVideoTracks.size > 1) {
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .border(0.75.dp, if (selectedVideoQualityLabel != "Auto") CinematicRed.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
+                                            .clickable { showQualityDialog = true }
+                                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                                            .testTag("livetv_quality_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = selectedVideoQualityLabel.substringBefore(" "),
+                                            color = if (selectedVideoQualityLabel != "Auto") CinematicRed else Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
                                 // Audio Track Picker Button (if multiple tracks exist)
                                 if (availableAudioTracks.size > 1) {
                                     IconButton(
@@ -2528,6 +2616,7 @@ fun UnifiedLiveTvPlayerDialog(
                                         isLocked = true
                                         showChannelDrawer = false
                                         showAudioDialog = false
+                                        showQualityDialog = false
                                     },
                                     modifier = Modifier
                                         .size(34.dp)
@@ -2837,6 +2926,80 @@ fun UnifiedLiveTvPlayerDialog(
                     },
                     confirmButton = {
                         TextButton(onClick = { showAudioDialog = false }) {
+                            Text("Close", color = CinematicRed)
+                        }
+                    },
+                    containerColor = ObsidianCard
+                )
+            }
+
+            // Video Quality Selection Dialog (AnyFilm dr2 parity)
+            if (showQualityDialog && availableVideoTracks.isNotEmpty()) {
+                AlertDialog(
+                    onDismissRequest = { showQualityDialog = false },
+                    title = {
+                        Text("Video Quality", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    },
+                    text = {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(availableVideoTracks) { item ->
+                                val selected = item.isSelected || (item.trackGroup == null && selectedVideoQualityLabel == "Auto")
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) CinematicRed.copy(alpha = 0.18f) else ObsidianDark.copy(alpha = 0.5f))
+                                        .clickable {
+                                            val builder = exoPlayer.trackSelectionParameters
+                                                .buildUpon()
+                                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                                .clearVideoSizeConstraints()
+                                            if (item.trackGroup != null) {
+                                                builder.setOverrideForType(
+                                                    androidx.media3.common.TrackSelectionOverride(
+                                                        item.trackGroup,
+                                                        item.trackIndex
+                                                    )
+                                                )
+                                            }
+                                            exoPlayer.trackSelectionParameters = builder.build()
+                                            selectedVideoQualityLabel = item.label
+                                            showQualityDialog = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = item.label,
+                                            color = if (selected) CinematicRed else TextPrimary,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 13.sp
+                                        )
+                                        if (item.bitrate > 0) {
+                                            Text(
+                                                text = String.format(java.util.Locale.US, "%.1f Mbps", item.bitrate / 1_000_000f),
+                                                color = TextSecondary,
+                                                fontSize = 10.sp
+                                            )
+                                        } else if (item.trackGroup == null) {
+                                            Text(
+                                                text = "Adaptive (best for your network)",
+                                                color = TextSecondary,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
+                                    if (selected) {
+                                        Icon(Icons.Filled.Check, contentDescription = "Selected", tint = CinematicRed, modifier = Modifier.size(17.dp))
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showQualityDialog = false }) {
                             Text("Close", color = CinematicRed)
                         }
                     },

@@ -158,7 +158,28 @@ fun Modifier.ronBoxPlayerGestures(
     pinchZoomEnabled,
     longPressBaseSpeed
 ) {
-    if (!enabled) return@pointerInput
+    if (!enabled) {
+        // Locked mode: block seeks/drags/zoom/long-press, but still let single taps reveal the unlock pill!
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var dragged = false
+            val touchSlop = viewConfiguration.touchSlop
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (!dragged) onSingleTap()
+                    break
+                }
+                if (abs(change.position.x - down.position.x) > touchSlop ||
+                    abs(change.position.y - down.position.y) > touchSlop
+                ) {
+                    dragged = true
+                }
+            }
+        }
+        return@pointerInput
+    }
     val touchSlop = viewConfiguration.touchSlop
     val longPressTimeout = viewConfiguration.longPressTimeoutMillis
     val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
@@ -423,54 +444,53 @@ fun HorizontalSeekHud(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(110)) + scaleIn(tween(110)),
-        exit = fadeOut(tween(180)),
+        enter = fadeIn(tween(100)) + scaleIn(tween(100)),
+        exit = fadeOut(tween(160)),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color.Black.copy(alpha = 0.78f))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
-                .padding(horizontal = 22.dp, vertical = 14.dp),
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
                     imageVector = if (isForward) Icons.Filled.FastForward else Icons.Filled.FastRewind,
                     contentDescription = if (isForward) "Fast forward" else "Rewind",
                     tint = Color(0xFF2DD4BF),
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(13.dp)
                 )
                 Text(
                     text = formatSeekDelta(deltaMs),
                     color = Color.White,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (durationMs > 0L) {
+                        "• ${formatSeekTimestamp(targetPosMs)}/${formatSeekTimestamp(durationMs)}"
+                    } else {
+                        "• ${formatSeekTimestamp(targetPosMs)}"
+                    },
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (durationMs > 0L) {
-                    "${formatSeekTimestamp(targetPosMs)} / ${formatSeekTimestamp(durationMs)}"
-                } else {
-                    formatSeekTimestamp(targetPosMs)
-                },
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
-            )
             if (durationMs > 0L) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Box(
                     modifier = Modifier
-                        .width(160.dp)
-                        .height(4.dp)
+                        .width(96.dp)
+                        .height(2.5.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.25f))
+                        .background(Color.White.copy(alpha = 0.22f))
                 ) {
                     Box(
                         modifier = Modifier
@@ -498,58 +518,53 @@ fun LongPressSpeedHud(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(120)) + scaleIn(tween(120)),
-        exit = fadeOut(tween(180)),
+        enter = fadeIn(tween(100)) + scaleIn(tween(100)),
+        exit = fadeOut(tween(150)),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color.Black.copy(alpha = 0.80f))
-                .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(20.dp))
-                .padding(horizontal = 16.dp, vertical = 9.dp),
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 9.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Icon(
                     imageVector = if (speed < 1.0f) Icons.Filled.SlowMotionVideo else Icons.Filled.FastForward,
                     contentDescription = "Playback Speed",
                     tint = Color(0xFF2DD4BF),
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(12.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "${formatSpeedHudLabel(speed)} Speed",
+                    text = formatSpeedHudLabel(speed),
                     color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.4.sp
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 speedSteps.forEach { step ->
                     val isActive = abs(speed - step) < 0.1f
                     Box(
                         modifier = Modifier
-                            .size(if (isActive) 8.dp else 5.dp)
+                            .size(if (isActive) 5.dp else 3.dp)
                             .clip(CircleShape)
                             .background(
                                 if (isActive) Color(0xFF2DD4BF)
-                                else Color.White.copy(alpha = 0.35f)
+                                else Color.White.copy(alpha = 0.30f)
                             )
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = "◄ Slide to adjust speed ►",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 10.sp
-            )
         }
     }
 }
@@ -582,51 +597,44 @@ fun PlayerZoomHud(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(110)) + scaleIn(tween(110)),
-        exit = fadeOut(tween(220)),
+        enter = fadeIn(tween(100)) + scaleIn(tween(100)),
+        exit = fadeOut(tween(160)),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color.Black.copy(alpha = 0.80f))
-                .border(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .border(0.75.dp, Color(0xFF2DD4BF).copy(alpha = 0.40f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 9.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = zoomMode.label,
                     tint = Color(0xFF2DD4BF),
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(12.dp)
                 )
                 Text(
-                    text = if (zoomMode == PlayerZoomMode.CUSTOM) "CUSTOM • $pct%" else zoomMode.label.uppercase(),
+                    text = if (zoomMode == PlayerZoomMode.CUSTOM) "$pct%" else zoomMode.label.uppercase(),
                     color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.6.sp
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp
                 )
             }
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = subtitle,
-                color = Color.White.copy(alpha = 0.8f),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium
-            )
             if (zoomMode == PlayerZoomMode.CUSTOM) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Box(
                     modifier = Modifier
-                        .width(132.dp)
-                        .height(4.dp)
+                        .width(72.dp)
+                        .height(2.5.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.24f))
+                        .background(Color.White.copy(alpha = 0.22f))
                 ) {
                     Box(
                         modifier = Modifier

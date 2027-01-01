@@ -23,8 +23,10 @@ object AppNotificationHelper {
 
     const val CHANNEL_UPDATES = "anyfilm_updates"
     const val CHANNEL_RECOMMENDATIONS = "anyfilm_recommendations"
+    const val CHANNEL_DOWNLOADS = "ronbox_downloads"
 
     const val EXTRA_OPEN_UPDATE = "extra_open_update"
+    const val EXTRA_OPEN_DOWNLOADS = "extra_open_downloads"
     const val EXTRA_SUBJECT_ID = "extra_subject_id"
     const val EXTRA_SUBJECT_NAME = "extra_subject_name"
     const val EXTRA_SUBJECT_POSTER = "extra_subject_poster"
@@ -34,6 +36,7 @@ object AppNotificationHelper {
     private const val WELCOME_NOTIFICATION_ID = 9100
     private const val UPDATE_NOTIFICATION_ID = 9101
     private const val RECOMMENDATION_NOTIFICATION_ID = 9102
+    private const val DOWNLOAD_NOTIFICATION_BASE_ID = 12000
 
     private val imageClient by lazy {
         OkHttpClient.Builder()
@@ -66,8 +69,20 @@ object AppNotificationHelper {
             enableVibration(true)
         }
 
+        val downloadChannel = NotificationChannel(
+            CHANNEL_DOWNLOADS,
+            "Downloads",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Shows progress for active video downloads"
+            setShowBadge(false)
+            enableLights(false)
+            enableVibration(false)
+        }
+
         manager.createNotificationChannel(updateChannel)
         manager.createNotificationChannel(recChannel)
+        manager.createNotificationChannel(downloadChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -203,6 +218,126 @@ object AppNotificationHelper {
         }
 
         NotificationManagerCompat.from(context).notify(RECOMMENDATION_NOTIFICATION_ID, builder.build())
+    }
+
+    private fun downloadNotificationId(downloadId: Long): Int {
+        val positive = (downloadId xor (downloadId ushr 32)).toInt() and 0x7FFFFFFF
+        return DOWNLOAD_NOTIFICATION_BASE_ID + (positive % 50000)
+    }
+
+    private fun formatNotificationBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 MB"
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1024.0) {
+            String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+        } else {
+            String.format(java.util.Locale.US, "%.1f MB", mb)
+        }
+    }
+
+    private fun downloadsPendingIntent(context: Context, requestCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_DOWNLOADS, true)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun showDownloadProgressNotification(
+        context: Context,
+        downloadId: Long,
+        title: String,
+        progress: Int,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        isPaused: Boolean = false
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val notifId = downloadNotificationId(downloadId)
+        val clamped = progress.coerceIn(0, 100)
+        val indeterminate = !isPaused && totalBytes <= 0L && clamped == 0
+        val text = when {
+            isPaused -> "Paused • ${formatNotificationBytes(downloadedBytes)}"
+            totalBytes > 0L -> "$clamped% • ${formatNotificationBytes(downloadedBytes)} / ${formatNotificationBytes(totalBytes)}"
+            downloadedBytes > 0L -> "Downloading • ${formatNotificationBytes(downloadedBytes)}"
+            else -> "Preparing download..."
+        }
+        val builder = NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setOngoing(!isPaused)
+            .setAutoCancel(false)
+            .setProgress(100, clamped, indeterminate)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setContentIntent(downloadsPendingIntent(context, notifId))
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun showDownloadCompleteNotification(
+        context: Context,
+        downloadId: Long,
+        title: String
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val notifId = downloadNotificationId(downloadId)
+        val builder = NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title)
+            .setContentText("Download complete • Tap to view")
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setProgress(0, 0, false)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(downloadsPendingIntent(context, notifId))
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun showDownloadFailedNotification(
+        context: Context,
+        downloadId: Long,
+        title: String,
+        reason: String
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val notifId = downloadNotificationId(downloadId)
+        val builder = NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle("Download failed: $title")
+            .setContentText(reason.ifBlank { "Tap to retry in Downloads" })
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setProgress(0, 0, false)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(downloadsPendingIntent(context, notifId))
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelDownloadNotification(context: Context, downloadId: Long) {
+        try {
+            NotificationManagerCompat.from(context).cancel(downloadNotificationId(downloadId))
+        } catch (_: Exception) {
+        }
     }
 
     private fun fetchPosterBitmap(url: String): Bitmap? {
