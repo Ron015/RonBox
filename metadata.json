@@ -1,0 +1,6 @@
+{
+  "name": "RonBox",
+  "description": "RonBox streaming app for movies, web series, anime, live TV, music, and offline downloads with all providers unlocked.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
