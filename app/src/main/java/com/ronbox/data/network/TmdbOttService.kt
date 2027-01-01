@@ -6,8 +6,10 @@ import com.ronbox.data.model.MovieSubject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
@@ -582,43 +584,82 @@ object TmdbOttService {
         titles
     }
 
+    data class DirectTrailerCandidate(
+        val url: String,
+        val mimeType: String? = null,
+        val label: String = "HD",
+        val source: String = "IMDb",
+        val headers: Map<String, String> = emptyMap()
+    )
+
     data class TrailerInfo(
         val youtubeKey: String = "",
         val name: String,
         val thumbnailUrl: String,
         val directVideoUrl: String? = null,
         val directMimeType: String? = null,
+        val directCandidates: List<DirectTrailerCandidate> = emptyList(),
         val imdbId: String? = null,
         val imdbVideoId: String? = null,
         val source: String = "YouTube"
     ) {
-        val hasDirectVideo: Boolean get() = !directVideoUrl.isNullOrBlank()
+        val allDirectCandidates: List<DirectTrailerCandidate>
+            get() = if (directCandidates.isNotEmpty()) {
+                directCandidates
+            } else if (!directVideoUrl.isNullOrBlank()) {
+                listOf(
+                    DirectTrailerCandidate(
+                        url = directVideoUrl,
+                        mimeType = directMimeType,
+                        label = source,
+                        source = source
+                    )
+                )
+            } else {
+                emptyList()
+            }
+
+        val hasDirectVideo: Boolean get() = allDirectCandidates.isNotEmpty()
         val hasYouTube: Boolean get() = youtubeKey.isNotBlank()
-        val watchUrl: String get() = when {
-            hasYouTube -> "https://www.youtube.com/watch?v=$youtubeKey"
-            !imdbVideoId.isNullOrBlank() -> "https://www.imdb.com/video/$imdbVideoId/"
-            !imdbId.isNullOrBlank() -> "https://www.imdb.com/title/$imdbId/"
-            else -> ""
-        }
-        val imdbUrl: String? get() = when {
-            !imdbVideoId.isNullOrBlank() -> "https://www.imdb.com/video/$imdbVideoId/"
-            !imdbId.isNullOrBlank() -> "https://www.imdb.com/title/$imdbId/"
-            else -> null
-        }
-        val embedUrl: String get() =
-            "https://www.youtube.com/embed/$youtubeKey?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=1&iv_load_policy=3"
+        val watchUrl: String
+            get() = when {
+                hasYouTube -> "https://www.youtube.com/watch?v=$youtubeKey"
+                !imdbVideoId.isNullOrBlank() -> "https://www.imdb.com/video/$imdbVideoId/"
+                !imdbId.isNullOrBlank() -> "https://www.imdb.com/title/$imdbId/"
+                else -> ""
+            }
+        val imdbUrl: String?
+            get() = when {
+                !imdbVideoId.isNullOrBlank() -> "https://www.imdb.com/video/$imdbVideoId/"
+                !imdbId.isNullOrBlank() -> "https://www.imdb.com/title/$imdbId/"
+                else -> null
+            }
+        val embedUrl: String
+            get() = "https://www.youtube-nocookie.com/embed/$youtubeKey?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=1&iv_load_policy=3&enablejsapi=1&origin=https://ronbox.app"
     }
 
-    private data class ImdbDirectVideo(
+    private data class ImdbDirectResult(
         val videoId: String,
-        val url: String,
-        val mimeType: String,
         val title: String?,
-        val thumbnailUrl: String?
+        val thumbnailUrl: String?,
+        val candidates: List<DirectTrailerCandidate>
     )
+
+    private const val TRAILER_BROWSER_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private val trailerCache = java.util.concurrent.ConcurrentHashMap<String, TrailerInfo>()
     private val trailerMissCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    fun clearTrailerCache(keyPrefix: String? = null) {
+        if (keyPrefix == null) {
+            trailerCache.clear()
+            trailerMissCache.clear()
+        } else {
+            trailerCache.keys.filter { it.contains(keyPrefix, ignoreCase = true) }.forEach { trailerCache.remove(it) }
+            trailerMissCache.keys.filter { it.contains(keyPrefix, ignoreCase = true) }.forEach { trailerMissCache.remove(it) }
+        }
+    }
 
     suspend fun fetchTrailer(
         title: String,
@@ -638,6 +679,10 @@ object TmdbOttService {
         var tmdbNumericId: String? = subjectId?.takeIf { it.startsWith("tmdb_") }?.removePrefix("tmdb_")
             ?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
         var mediaType = if (isTvShow) "tv" else "movie"
+        var imdbId: String? = subjectId?.let { raw ->
+            val stripped = raw.removePrefix("imdb_")
+            if (stripped.matches(Regex("""tt\d{5,12}"""))) stripped else null
+        }
 
         if (tmdbNumericId == null && cleaned.isNotEmpty()) {
             val encoded = java.net.URLEncoder.encode(cleaned, "UTF-8")
@@ -687,7 +732,6 @@ object TmdbOttService {
 
         // 1. Fetch TMDB YouTube trailer + IMDb external ID
         var ytTrailer: TrailerInfo? = null
-        var imdbId: String? = null
         if (tmdbNumericId != null) {
             var videosJson: String? = null
             for (key in API_KEYS) {
@@ -697,14 +741,16 @@ object TmdbOttService {
             }
             ytTrailer = pickBestYouTubeTrailer(videosJson)
 
-            for (key in API_KEYS) {
-                val extUrl = "https://api.themoviedb.org/3/$mediaType/$tmdbNumericId/external_ids?api_key=$key"
-                val extJson = makeRequest(extUrl)
-                if (extJson != null) {
-                    imdbId = runCatching {
-                        JSONObject(extJson).optString("imdb_id").takeIf { it.startsWith("tt") }
-                    }.getOrNull()
-                    if (imdbId != null) break
+            if (imdbId == null) {
+                for (key in API_KEYS) {
+                    val extUrl = "https://api.themoviedb.org/3/$mediaType/$tmdbNumericId/external_ids?api_key=$key"
+                    val extJson = makeRequest(extUrl)
+                    if (extJson != null) {
+                        imdbId = runCatching {
+                            JSONObject(extJson).optString("imdb_id").takeIf { it.startsWith("tt") }
+                        }.getOrNull()
+                        if (imdbId != null) break
+                    }
                 }
             }
         }
@@ -717,27 +763,44 @@ object TmdbOttService {
             imdbThumbFallback = foundThumb
         }
 
-        // 3. Try resolving a direct playable IMDb HLS/MP4 stream (native ExoPlayer — zero WebView video bugs!)
-        var imdbDirect: ImdbDirectVideo? = null
+        // 3. Resolve direct playable IMDb MP4/HLS streams via IMDb GraphQL API first (then embed fallback)
+        var imdbDirect: ImdbDirectResult? = null
         if (imdbId != null) {
-            imdbDirect = fetchImdbDirectTrailer(imdbId)
+            imdbDirect = fetchImdbGraphQlTrailers(imdbId) ?: fetchImdbDirectTrailerLegacy(imdbId)
         }
 
-        // 4. Fallback YouTube trailer from Cinemeta using IMDb ID if TMDB had no YouTube trailer
+        // 4. Fallback YouTube trailer from Cinemeta or AniList if TMDB had none
         if (ytTrailer == null && imdbId != null) {
             ytTrailer = fetchCinemetaTrailer(imdbId, mediaType == "tv")
         }
+        if (ytTrailer == null && cleaned.isNotEmpty()) {
+            ytTrailer = fetchAniListTrailer(cleaned)
+        }
 
+        // 5. Try resolving direct MP4/HLS stream from YouTube (InnerTube / Piped) so ExoPlayer plays natively!
+        val allCandidates = mutableListOf<DirectTrailerCandidate>()
+        if (imdbDirect != null) {
+            allCandidates.addAll(imdbDirect.candidates)
+        }
+        val ytKey = ytTrailer?.youtubeKey.orEmpty()
+        if (ytKey.isNotBlank() && allCandidates.isEmpty()) {
+            allCandidates.addAll(resolveYouTubeDirectCandidates(ytKey))
+        }
+
+        val firstCandidate = allCandidates.firstOrNull()
         val combined: TrailerInfo? = when {
-            imdbDirect != null -> TrailerInfo(
-                youtubeKey = ytTrailer?.youtubeKey.orEmpty(),
-                name = ytTrailer?.name ?: imdbDirect.title ?: "Official Trailer",
-                thumbnailUrl = imdbDirect.thumbnailUrl ?: ytTrailer?.thumbnailUrl ?: imdbThumbFallback.orEmpty(),
-                directVideoUrl = imdbDirect.url,
-                directMimeType = imdbDirect.mimeType,
+            firstCandidate != null -> TrailerInfo(
+                youtubeKey = ytKey,
+                name = ytTrailer?.name ?: imdbDirect?.title ?: "Official Trailer",
+                thumbnailUrl = imdbDirect?.thumbnailUrl?.takeIf { it.isNotBlank() }
+                    ?: ytTrailer?.thumbnailUrl?.takeIf { it.isNotBlank() }
+                    ?: imdbThumbFallback.orEmpty(),
+                directVideoUrl = firstCandidate.url,
+                directMimeType = firstCandidate.mimeType,
+                directCandidates = allCandidates,
                 imdbId = imdbId,
-                imdbVideoId = imdbDirect.videoId,
-                source = "IMDb"
+                imdbVideoId = imdbDirect?.videoId,
+                source = firstCandidate.source
             )
             ytTrailer != null -> ytTrailer.copy(
                 imdbId = imdbId,
@@ -754,6 +817,21 @@ object TmdbOttService {
         }
         combined
     }
+
+    /**
+     * Resolves fresh YouTube direct MP4/HLS candidates on demand (e.g. when IMDb streams fail
+     * and the player wants to try native YouTube playback before falling back to WebView).
+     */
+    suspend fun resolveYouTubeDirectCandidates(youtubeKey: String): List<DirectTrailerCandidate> =
+        withContext(Dispatchers.IO) {
+            if (youtubeKey.isBlank()) return@withContext emptyList()
+            val out = mutableListOf<DirectTrailerCandidate>()
+            out.addAll(fetchInnerTubeDirectStreams(youtubeKey))
+            if (out.isEmpty()) {
+                out.addAll(fetchPipedDirectStreams(youtubeKey))
+            }
+            out.distinctBy { it.url }
+        }
 
     private fun lookupImdbIdAndThumb(cleanedTitle: String, year: String?): Pair<String?, String?> {
         return try {
@@ -785,12 +863,236 @@ object TmdbOttService {
         }
     }
 
-    private fun fetchImdbDirectTrailer(imdbId: String): ImdbDirectVideo? {
-        val browserUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    private fun postImdbGraphQl(payload: JSONObject): JSONObject? {
+        val hosts = listOf("https://api.graphql.imdb.com/", "https://caching.graphql.imdb.com/")
+        val mediaType = "application/json; charset=utf-8".toMediaType()
+        val bodyBytes = payload.toString().toByteArray(Charsets.UTF_8)
+        for (host in hosts) {
+            try {
+                val req = Request.Builder()
+                    .url(host)
+                    .post(bodyBytes.toRequestBody(mediaType))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header("Origin", "https://www.imdb.com")
+                    .header("Referer", "https://www.imdb.com/")
+                    .header("User-Agent", TRAILER_BROWSER_UA)
+                    .header("x-imdb-client-name", "imdb-web-next")
+                    .header("x-imdb-user-country", "US")
+                    .header("x-imdb-user-language", "en-US")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val str = resp.body?.string().orEmpty()
+                        if (str.startsWith("{")) {
+                            val obj = JSONObject(str)
+                            if (obj.optJSONObject("data") != null) return obj
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        return null
+    }
+
+    private fun fetchImdbGraphQlTrailers(imdbId: String): ImdbDirectResult? {
+        return try {
+            val query = """
+                query TitleTrailers(${'$'}id: ID!) {
+                  title(id: ${'$'}id) {
+                    primaryVideos(first: 8) {
+                      edges {
+                        node {
+                          id
+                          name { value }
+                          contentType { displayName { value } }
+                          thumbnail { url }
+                          playbackURLs {
+                            displayName { value }
+                            videoMimeType
+                            url
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+            """.trimIndent()
+            val payload = JSONObject().apply {
+                put("query", query)
+                put("variables", JSONObject().apply { put("id", imdbId) })
+            }
+            val resp = postImdbGraphQl(payload) ?: return null
+            val edges = resp.optJSONObject("data")
+                ?.optJSONObject("title")
+                ?.optJSONObject("primaryVideos")
+                ?.optJSONArray("edges") ?: return null
+
+            data class VideoEntry(
+                val id: String,
+                val name: String,
+                val thumb: String?,
+                val score: Int,
+                val candidates: List<DirectTrailerCandidate>
+            )
+
+            val entries = mutableListOf<VideoEntry>()
+            val imdbHeaders = mapOf(
+                "Referer" to "https://www.imdb.com/",
+                "Origin" to "https://www.imdb.com",
+                "User-Agent" to TRAILER_BROWSER_UA
+            )
+
+            for (i in 0 until edges.length()) {
+                val node = edges.optJSONObject(i)?.optJSONObject("node") ?: continue
+                val vidId = node.optString("id").ifBlank { continue }
+                val vName = node.optJSONObject("name")?.optString("value").orEmpty()
+                val typeName = node.optJSONObject("contentType")
+                    ?.optJSONObject("displayName")?.optString("value").orEmpty()
+                val thumb = node.optJSONObject("thumbnail")?.optString("url")?.takeIf { it.isNotBlank() }
+
+                val urlsArr = node.optJSONArray("playbackURLs")
+                val videoCandidates = mutableListOf<Pair<Int, DirectTrailerCandidate>>()
+                if (urlsArr != null) {
+                    for (j in 0 until urlsArr.length()) {
+                        val uObj = urlsArr.optJSONObject(j) ?: continue
+                        val rawUrl = uObj.optString("url").trim()
+                        if (!rawUrl.startsWith("http")) continue
+                        val disp = uObj.optJSONObject("displayName")?.optString("value").orEmpty()
+                        val mimeRaw = uObj.optString("videoMimeType").uppercase()
+                        val isHls = mimeRaw.contains("M3U8") || rawUrl.contains(".m3u8", ignoreCase = true) || disp.equals("AUTO", ignoreCase = true)
+                        val isMp4 = mimeRaw.contains("MP4") || rawUrl.contains(".mp4", ignoreCase = true)
+                        if (!isHls && !isMp4) continue
+                        val resolvedMime = if (isHls) "application/x-mpegURL" else "video/mp4"
+                        // Prefer direct progressive MP4 (1080p > 720p > 480p > SD), then HLS AUTO
+                        val qScore = when {
+                            isMp4 && (disp.contains("1080") || rawUrl.contains("1080")) -> 100
+                            isMp4 && (disp.contains("720") || rawUrl.contains("720")) -> 95
+                            isMp4 && (disp.contains("480") || rawUrl.contains("480")) -> 80
+                            isHls -> 75
+                            isMp4 -> 70
+                            else -> 40
+                        }
+                        val label = when {
+                            disp.isNotBlank() && !disp.equals("AUTO", ignoreCase = true) -> "IMDb $disp"
+                            isHls -> "IMDb HLS"
+                            else -> "IMDb MP4"
+                        }
+                        videoCandidates.add(
+                            qScore to DirectTrailerCandidate(
+                                url = rawUrl,
+                                mimeType = resolvedMime,
+                                label = label,
+                                source = "IMDb",
+                                headers = imdbHeaders
+                            )
+                        )
+                    }
+                }
+
+                // If primaryVideos node omitted playbackURLs, fetch individual video(id:) via GraphQL
+                if (videoCandidates.isEmpty()) {
+                    val directFromVideo = fetchImdbGraphQlSingleVideo(vidId, imdbHeaders)
+                    directFromVideo.forEachIndexed { idx, c -> videoCandidates.add((80 - idx) to c) }
+                }
+
+                if (videoCandidates.isNotEmpty()) {
+                    val lowerType = typeName.lowercase()
+                    val lowerName = vName.lowercase()
+                    val typeScore = when {
+                        lowerType.contains("trailer") && lowerName.contains("official") -> 120
+                        lowerType.contains("trailer") -> 100
+                        lowerName.contains("official trailer") -> 95
+                        lowerName.contains("trailer") -> 90
+                        lowerType.contains("teaser") -> 65
+                        else -> 30
+                    }
+                    entries.add(
+                        VideoEntry(
+                            id = vidId,
+                            name = vName.ifBlank { "Official Trailer (IMDb)" },
+                            thumb = thumb,
+                            score = typeScore,
+                            candidates = videoCandidates.sortedByDescending { it.first }.map { it.second }
+                        )
+                    )
+                }
+            }
+
+            if (entries.isEmpty()) return null
+            val sorted = entries.sortedByDescending { it.score }
+            val best = sorted.first()
+            // Keep top candidates from best video plus 1 backup from the next trailer
+            val merged = mutableListOf<DirectTrailerCandidate>()
+            merged.addAll(best.candidates.take(3))
+            sorted.drop(1).take(2).forEach { entry ->
+                entry.candidates.firstOrNull()?.let { merged.add(it) }
+            }
+            ImdbDirectResult(
+                videoId = best.id,
+                title = best.name,
+                thumbnailUrl = best.thumb,
+                candidates = merged.distinctBy { it.url }
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetchImdbGraphQlSingleVideo(
+        videoId: String,
+        imdbHeaders: Map<String, String>
+    ): List<DirectTrailerCandidate> {
+        return try {
+            val query = """
+                query VideoPlayback(${'$'}id: ID!) {
+                  video(id: ${'$'}id) {
+                    playbackURLs {
+                      displayName { value }
+                      videoMimeType
+                      url
+                    }
+                  }
+                }
+            """.trimIndent()
+            val payload = JSONObject().apply {
+                put("query", query)
+                put("variables", JSONObject().apply { put("id", videoId) })
+            }
+            val resp = postImdbGraphQl(payload) ?: return emptyList()
+            val urls = resp.optJSONObject("data")
+                ?.optJSONObject("video")
+                ?.optJSONArray("playbackURLs") ?: return emptyList()
+            val out = mutableListOf<DirectTrailerCandidate>()
+            for (i in 0 until urls.length()) {
+                val uObj = urls.optJSONObject(i) ?: continue
+                val rawUrl = uObj.optString("url").trim()
+                if (!rawUrl.startsWith("http")) continue
+                val disp = uObj.optJSONObject("displayName")?.optString("value").orEmpty()
+                val mimeRaw = uObj.optString("videoMimeType").uppercase()
+                val isHls = mimeRaw.contains("M3U8") || rawUrl.contains(".m3u8", ignoreCase = true)
+                val mime = if (isHls) "application/x-mpegURL" else "video/mp4"
+                out.add(
+                    DirectTrailerCandidate(
+                        url = rawUrl,
+                        mimeType = mime,
+                        label = if (isHls) "IMDb HLS" else "IMDb ${disp.ifBlank { "MP4" }}",
+                        source = "IMDb",
+                        headers = imdbHeaders
+                    )
+                )
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun fetchImdbDirectTrailerLegacy(imdbId: String): ImdbDirectResult? {
         return try {
             val titleReq = Request.Builder()
                 .url("https://www.imdb.com/title/$imdbId/")
-                .header("User-Agent", browserUa)
+                .header("User-Agent", TRAILER_BROWSER_UA)
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .build()
             val titleHtml = client.newCall(titleReq).execute().use { r ->
@@ -804,9 +1106,18 @@ object TmdbOttService {
                 .distinct()
                 .take(4)
                 .toList()
+            val imdbHeaders = mapOf(
+                "Referer" to "https://www.imdb.com/",
+                "Origin" to "https://www.imdb.com",
+                "User-Agent" to TRAILER_BROWSER_UA
+            )
             for (viId in viIds) {
-                val direct = resolveImdbEmbedVideo(viId, browserUa)
-                if (direct != null) return direct
+                val gqlCandidates = fetchImdbGraphQlSingleVideo(viId, imdbHeaders)
+                if (gqlCandidates.isNotEmpty()) {
+                    return ImdbDirectResult(viId, "Official Trailer (IMDb)", null, gqlCandidates)
+                }
+                val embed = resolveImdbEmbedVideo(viId, TRAILER_BROWSER_UA, imdbHeaders)
+                if (embed != null) return embed
             }
             null
         } catch (_: Exception) {
@@ -814,7 +1125,11 @@ object TmdbOttService {
         }
     }
 
-    private fun resolveImdbEmbedVideo(videoId: String, userAgent: String): ImdbDirectVideo? {
+    private fun resolveImdbEmbedVideo(
+        videoId: String,
+        userAgent: String,
+        imdbHeaders: Map<String, String>
+    ): ImdbDirectResult? {
         return try {
             val embedReq = Request.Builder()
                 .url("https://www.imdb.com/video/imdb/$videoId/imdb/embed")
@@ -829,29 +1144,138 @@ object TmdbOttService {
                 .replace("\\u0026", "&")
                 .replace("&amp;", "&")
 
-            // Prefer HLS AUTO master playlist, then MP4 signed URLs
-            val hlsRegex = Regex("""https://imdb-video\.media-imdb\.com/[^"'\s\\]+\.m3u8[^"'\s\\]*""")
-            val mp4Regex = Regex("""https://imdb-video\.media-imdb\.com/[^"'\s\\]+\.mp4[^"'\s\\]*""")
-            val hlsUrl = hlsRegex.find(normalized)?.value
-            val mp4Url = mp4Regex.findAll(normalized).map { it.value }.lastOrNull()
-            val chosenUrl = hlsUrl ?: mp4Url ?: return null
-            val mime = if (chosenUrl.contains(".m3u8", ignoreCase = true)) {
-                "application/x-mpegURL"
-            } else {
-                "video/mp4"
+            val hlsUrls = Regex("""https://imdb-video\.media-imdb\.com/[^"'\s\\]+\.m3u8[^"'\s\\]*""")
+                .findAll(normalized).map { it.value }.distinct().toList()
+            val mp4Urls = Regex("""https://imdb-video\.media-imdb\.com/[^"'\s\\]+\.mp4[^"'\s\\]*""")
+                .findAll(normalized).map { it.value }.distinct().toList()
+
+            val candidates = mutableListOf<DirectTrailerCandidate>()
+            mp4Urls.reversed().take(2).forEach {
+                candidates.add(DirectTrailerCandidate(it, "video/mp4", "IMDb MP4", "IMDb", imdbHeaders))
             }
+            hlsUrls.take(2).forEach {
+                candidates.add(DirectTrailerCandidate(it, "application/x-mpegURL", "IMDb HLS", "IMDb", imdbHeaders))
+            }
+            if (candidates.isEmpty()) return null
             val thumb = Regex("""https://m\.media-amazon\.com/images/[^"'\s\\]+\.jpg""")
                 .find(normalized)?.value
-            ImdbDirectVideo(
+            ImdbDirectResult(
                 videoId = videoId,
-                url = chosenUrl,
-                mimeType = mime,
                 title = "Official Trailer (IMDb)",
-                thumbnailUrl = thumb
+                thumbnailUrl = thumb,
+                candidates = candidates
             )
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun fetchInnerTubeDirectStreams(videoId: String): List<DirectTrailerCandidate> {
+        val mediaType = "application/json; charset=utf-8".toMediaType()
+        val clients = listOf(
+            Triple("ANDROID", "20.10.38", "com.google.android.youtube/20.10.38 (Linux; U; Android 14)"),
+            Triple("IOS", "20.10.4", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)")
+        )
+        for ((clientName, version, ua) in clients) {
+            try {
+                val payload = JSONObject().apply {
+                    put("videoId", videoId)
+                    put(
+                        "context",
+                        JSONObject().apply {
+                            put(
+                                "client",
+                                JSONObject().apply {
+                                    put("clientName", clientName)
+                                    put("clientVersion", version)
+                                    put("hl", "en")
+                                    put("gl", "US")
+                                }
+                            )
+                        }
+                    )
+                }
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                    .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody(mediaType))
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", ua)
+                    .build()
+                val body = client.newCall(req).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string() else null
+                } ?: continue
+                val streamingData = JSONObject(body).optJSONObject("streamingData") ?: continue
+                val out = mutableListOf<DirectTrailerCandidate>()
+                val hlsManifest = streamingData.optString("hlsManifestUrl")
+                if (hlsManifest.startsWith("http")) {
+                    out.add(
+                        DirectTrailerCandidate(
+                            url = hlsManifest,
+                            mimeType = "application/x-mpegURL",
+                            label = "YT HLS",
+                            source = "YouTube",
+                            headers = mapOf("User-Agent" to ua)
+                        )
+                    )
+                }
+                val formats = streamingData.optJSONArray("formats")
+                if (formats != null) {
+                    val mp4s = mutableListOf<Pair<Int, DirectTrailerCandidate>>()
+                    for (i in 0 until formats.length()) {
+                        val f = formats.optJSONObject(i) ?: continue
+                        val url = f.optString("url")
+                        val mime = f.optString("mimeType")
+                        if (url.startsWith("http") && mime.contains("video/mp4")) {
+                            val h = f.optInt("height", 0)
+                            mp4s.add(
+                                h to DirectTrailerCandidate(
+                                    url = url,
+                                    mimeType = "video/mp4",
+                                    label = if (h > 0) "YT ${h}p" else "YT MP4",
+                                    source = "YouTube",
+                                    headers = mapOf("User-Agent" to ua)
+                                )
+                            )
+                        }
+                    }
+                    mp4s.sortedByDescending { it.first }.forEach { out.add(0, it.second) }
+                }
+                if (out.isNotEmpty()) return out
+            } catch (_: Exception) {}
+        }
+        return emptyList()
+    }
+
+    private fun fetchPipedDirectStreams(videoId: String): List<DirectTrailerCandidate> {
+        val hosts = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://api.piped.private.coffee"
+        )
+        for (host in hosts) {
+            try {
+                val body = makeRequest("$host/streams/$videoId") ?: continue
+                val json = JSONObject(body)
+                val out = mutableListOf<DirectTrailerCandidate>()
+                val hls = json.optString("hls")
+                if (hls.startsWith("http")) {
+                    out.add(DirectTrailerCandidate(hls, "application/x-mpegURL", "YT HLS", "YouTube"))
+                }
+                val streams = json.optJSONArray("videoStreams")
+                if (streams != null) {
+                    for (i in 0 until streams.length()) {
+                        val s = streams.optJSONObject(i) ?: continue
+                        val videoOnly = s.optBoolean("videoOnly", true)
+                        val url = s.optString("url")
+                        if (!videoOnly && url.startsWith("http")) {
+                            val q = s.optString("quality").ifBlank { "MP4" }
+                            out.add(DirectTrailerCandidate(url, "video/mp4", "YT $q", "YouTube"))
+                        }
+                    }
+                }
+                if (out.isNotEmpty()) return out
+            } catch (_: Exception) {}
+        }
+        return emptyList()
     }
 
     private fun fetchCinemetaTrailer(imdbId: String, isTv: Boolean): TrailerInfo? {
@@ -874,6 +1298,47 @@ object TmdbOttService {
                 }
             }
             null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetchAniListTrailer(cleanedTitle: String): TrailerInfo? {
+        return try {
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            val query = """
+                query (${'$'}search: String) {
+                  Media(search: ${'$'}search, type: ANIME) {
+                    trailer { id site thumbnail }
+                    title { english romaji }
+                  }
+                }
+            """.trimIndent()
+            val payload = JSONObject().apply {
+                put("query", query)
+                put("variables", JSONObject().apply { put("search", cleanedTitle) })
+            }
+            val req = Request.Builder()
+                .url("https://graphql.anilist.co")
+                .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody(mediaType))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .build()
+            val body = client.newCall(req).execute().use { r ->
+                if (r.isSuccessful) r.body?.string() else null
+            } ?: return null
+            val media = JSONObject(body).optJSONObject("data")?.optJSONObject("Media") ?: return null
+            val trailer = media.optJSONObject("trailer") ?: return null
+            if (!trailer.optString("site").equals("youtube", ignoreCase = true)) return null
+            val key = trailer.optString("id").trim()
+            if (key.isBlank()) return null
+            val thumb = trailer.optString("thumbnail").ifBlank { "https://img.youtube.com/vi/$key/hqdefault.jpg" }
+            TrailerInfo(
+                youtubeKey = key,
+                name = "Official Anime Trailer",
+                thumbnailUrl = thumb,
+                source = "YouTube"
+            )
         } catch (_: Exception) {
             null
         }
@@ -927,4 +1392,5 @@ object TmdbOttService {
         }
     }
 }
+
 
