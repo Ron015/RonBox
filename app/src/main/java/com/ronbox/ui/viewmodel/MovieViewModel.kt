@@ -227,11 +227,15 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closePlayer() {
+        cancelActivePlaybackRequests()
         isMiniPlayer = false
         activePlaybackSubject = null
         activePlaybackEpisode = null
+        selectedStream = null
         playInfo = null
         isPlaying = false
+        isPlaybackLoading = false
+        isSwitchingServer = false
     }
 
     // Home / Feed Delegations
@@ -401,6 +405,17 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         private set
     private var serverSearchJob: kotlinx.coroutines.Job? = null
     private var serverSwitchJob: kotlinx.coroutines.Job? = null
+    private var playbackLoadJob: kotlinx.coroutines.Job? = null
+    private val playbackRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun cancelActivePlaybackRequests() {
+        playbackRequestSeq.incrementAndGet()
+        playbackLoadJob?.cancel()
+        playbackLoadJob = null
+        serverSwitchJob?.cancel()
+        serverSwitchJob = null
+        isSwitchingServer = false
+    }
     private data class CachedServerBundle(
         val playInfo: PlayInfo,
         val detail: MovieSubject?,
@@ -767,11 +782,13 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         enabledProviders = prefs.enabledProviders
         activeProvider = prefs.activeProvider
 
+        cancelActivePlaybackRequests()
         selectedSubject = null
         originalSubjectDetail = null
         episodesList = emptyList()
         seasonsList = emptyList()
         playInfo = null
+        selectedStream = null
         isMiniPlayer = false
         activePlaybackSubject = null
         activePlaybackEpisode = null
@@ -794,6 +811,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         activeProvider = prefs.activeProvider
         enabledProviders = prefs.enabledProviders
 
+        cancelActivePlaybackRequests()
         selectedSubject = null
         originalSubjectDetail = null
         episodesList = emptyList()
@@ -802,6 +820,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         isLoadingEpisodes = false
         currentEpisode = null
         playInfo = null
+        selectedStream = null
         isMiniPlayer = false
         activePlaybackSubject = null
         activePlaybackEpisode = null
@@ -1711,8 +1730,10 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
         maxSeasonLimitConstraint = parseMaxSeasonFromName(subject.name)
         if (!preserveMini) {
+            cancelActivePlaybackRequests()
             currentEpisode = null
             playInfo = null
+            selectedStream = null
             activePlaybackSubject = null
             activePlaybackEpisode = null
             isMiniPlayer = false
@@ -1837,7 +1858,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resolveAvailableServers(subject: MovieSubject, forceRefresh: Boolean = false) {
         serverSearchJob?.cancel()
-        val initial = com.ronbox.data.network.AvailableServersResolver.getCachedEndpoints(subject, prefs)
+        val initial = com.ronbox.data.network.AvailableServersResolver.enforceSingleActive(
+            com.ronbox.data.network.AvailableServersResolver.getCachedEndpoints(subject, prefs)
+        )
         availableServers = initial
         if (!forceRefresh && initial.any { it.isReachable != null }) {
             isLoadingServers = false
@@ -1852,7 +1875,11 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     forceRefresh = forceRefresh
                 )
                 if (selectedSubject?.id == subject.id) {
-                    availableServers = results
+                    val userActiveUrl = availableServers.firstOrNull { it.isActive }?.serverUrl
+                    availableServers = com.ronbox.data.network.AvailableServersResolver.enforceSingleActive(
+                        results,
+                        preferredUrl = userActiveUrl
+                    )
                 }
             } finally {
                 isLoadingServers = false
@@ -2069,17 +2096,26 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        // Pin new host & update active pill while preserving stable server names (Server 1, Server 2, ...)
+        // Pin new host & enforce strictly ONE active pill while preserving stable server names
         com.ronbox.data.network.AvailableServersResolver.pinInbuiltServer(endpoint)
-        availableServers = availableServers
+        val onlineList = availableServers
             .filterNot { it.isReachable == false }
             .ifEmpty { availableServers.take(1) }
-            .map { it.copy(isActive = it.serverUrl.equals(endpoint.serverUrl, ignoreCase = true)) }
+        availableServers = com.ronbox.data.network.AvailableServersResolver.enforceSingleActive(
+            onlineList,
+            preferredUrl = endpoint.serverUrl
+        )
 
         if (!refreshQualities || subject == null) return
 
         val cacheKey = buildServerPlayInfoKey(subject.id, currentSeason, currentEpNum, currentResId, endpoint.serverUrl)
         serverSwitchJob?.cancel()
+        if (existingPlayInfo != null) {
+            // Cancel any in-flight episode/movie/language load so two URLs never race
+            playbackLoadJob?.cancel()
+            playbackLoadJob = null
+        }
+        val switchSeq = playbackRequestSeq.incrementAndGet()
 
         // If on DetailScreen (player not open yet), refresh detail (languages/seasons/episodes) AND warm stream cache
         if (existingPlayInfo == null) {
@@ -2227,6 +2263,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     } catch (_: Exception) {}
                 }
 
+                if (selectedSubject?.id != subject.id || switchSeq != playbackRequestSeq.get()) return@launch
                 // Re-read the EXACT current playhead after network + prewarm so switch never jumps back
                 val livePos = currentPositionProvider?.invoke() ?: resumePositionMs
                 val applied = applyResolvedServerBundle(subject, bundle, livePos)
@@ -2244,7 +2281,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 android.util.Log.e("MovieViewModel", "Server switch failed", e)
                 streamRefreshError = "Failed to load ${endpoint.displayName}."
             } finally {
-                isSwitchingServer = false
+                if (switchSeq == playbackRequestSeq.get()) {
+                    isSwitchingServer = false
+                }
             }
         }
     }
@@ -2311,13 +2350,21 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        viewModelScope.launch {
+        val requestSeq = playbackRequestSeq.incrementAndGet()
+        serverSwitchJob?.cancel()
+        serverSwitchJob = null
+        isSwitchingServer = false
+        playbackLoadJob?.cancel()
+        playbackLoadJob = viewModelScope.launch {
             if (needsSeasonSync && episodesList.none { it.seasonNumber == episode.seasonNumber }) {
                 try {
                     val fetchedEps = repository.getEpisodes(activeSubjectId, episode.seasonNumber)
+                    if (requestSeq != playbackRequestSeq.get()) return@launch
                     if (fetchedEps.isNotEmpty() && currentEpisode?.seasonNumber == episode.seasonNumber && selectedSeason == episode.seasonNumber) {
                         episodesList = fetchedEps
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: Exception) {}
             }
             try {
@@ -2332,6 +2379,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 val historyId = if (isPika) "${cleanSubjectId}_S${episode.seasonNumber}_E${episode.episodeNumber}" else "${prefix}_${cleanSubjectId}_S${episode.seasonNumber}_E${episode.episodeNumber}"
                 val existingProgress = repository.getHistoryById(historyId)
                     ?: repository.getHistoryById("${subject.id}_S${episode.seasonNumber}_E${episode.episodeNumber}")
+                if (requestSeq != playbackRequestSeq.get()) return@launch
                 
                 val resumePos = if (existingProgress != null) {
                     if (existingProgress.totalTime > 0 && existingProgress.seeTime >= existingProgress.totalTime * 0.95f) {
@@ -2358,6 +2406,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     episode.episodeNumber,
                     resourceId = selectedResource?.resourceId
                 )
+                if (requestSeq != playbackRequestSeq.get()) return@launch
 
                 applyMxPlayerAudioTracks(subject)
                 selectedStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
@@ -2366,10 +2415,14 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 isPlaying = true
                 playInfo = resolvedPlayInfo
                 cacheBundleForActiveServer(subject.id, episode.seasonNumber, episode.episodeNumber, selectedResource?.resourceId, resolvedPlayInfo)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to fetch episode play info", e)
             } finally {
-                isPlaybackLoading = false
+                if (requestSeq == playbackRequestSeq.get()) {
+                    isPlaybackLoading = false
+                }
             }
         }
     }
@@ -2385,7 +2438,12 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         val episode = currentEpisode
         android.util.Log.i("MovieViewModel", "retryCurrentStream: re-resolving stream at ${resumePositionMs}ms")
         isPlaybackLoading = true
-        viewModelScope.launch {
+        val requestSeq = playbackRequestSeq.incrementAndGet()
+        serverSwitchJob?.cancel()
+        serverSwitchJob = null
+        isSwitchingServer = false
+        playbackLoadJob?.cancel()
+        playbackLoadJob = viewModelScope.launch {
             try {
                 val resolvedPlayInfo = if (episode != null && subject.isTvShow) {
                     repository.getPlayInfo(
@@ -2398,6 +2456,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     // Single movie / no current episode: same call shape as selectMovieDirect
                     repository.getPlayInfo(subject.id, 0, 0, resourceId = selectedResource?.resourceId)
                 }
+                if (requestSeq != playbackRequestSeq.get()) return@launch
 
                 applyMxPlayerAudioTracks(subject)
                 val newStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
@@ -2426,12 +2485,16 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 // Notify the UI that a fresh source is ready (used to force a player rebuild
                 // even when the re-resolved URL is identical to the expired one).
                 onStreamResolved?.invoke()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "retryCurrentStream failed", e)
                 streamRefreshError = "Stream refresh failed. Please check your connection and try again."
                 // Leave playbackProgressMs untouched so the user keeps their resume position.
             } finally {
-                isPlaybackLoading = false
+                if (requestSeq == playbackRequestSeq.get()) {
+                    isPlaybackLoading = false
+                }
             }
         }
     }
@@ -2757,7 +2820,12 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             if (playInfo == null) {
                 playInfo = PlayInfo()
             }
-            viewModelScope.launch {
+            val requestSeq = playbackRequestSeq.incrementAndGet()
+            serverSwitchJob?.cancel()
+            serverSwitchJob = null
+            isSwitchingServer = false
+            playbackLoadJob?.cancel()
+            playbackLoadJob = viewModelScope.launch {
                 try {
                     val matched = if (subject.id.startsWith(com.ronbox.data.network.CinemetaClient.PREFIX)) {
                         val candidates = com.ronbox.data.network.AvailableServersResolver
@@ -2771,18 +2839,24 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                             it.name.contains(subject.name, ignoreCase = true) || subject.name.contains(it.name, ignoreCase = true)
                         } ?: searchResults.firstOrNull()
                     }
+                    if (requestSeq != playbackRequestSeq.get()) return@launch
 
                     if (matched != null) {
                         val fullDetail = repository.getDetail(matched.id) ?: matched
+                        if (requestSeq != playbackRequestSeq.get()) return@launch
                         setupSubjectWithDetail(fullDetail)
                         selectedSubject = fullDetail
                         selectMovieDirect()
                         return@launch
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     android.util.Log.e("MovieViewModel", "Failed to resolve catalog title for direct play", e)
                 } finally {
-                    isPlaybackLoading = false
+                    if (requestSeq == playbackRequestSeq.get()) {
+                        isPlaybackLoading = false
+                    }
                 }
             }
             return
@@ -2792,7 +2866,12 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         if (playInfo == null) {
             playInfo = PlayInfo()
         }
-        viewModelScope.launch {
+        val requestSeq = playbackRequestSeq.incrementAndGet()
+        serverSwitchJob?.cancel()
+        serverSwitchJob = null
+        isSwitchingServer = false
+        playbackLoadJob?.cancel()
+        playbackLoadJob = viewModelScope.launch {
             try {
                 val resolvedPlayInfo = repository.getPlayInfo(
                     subject.id,
@@ -2800,6 +2879,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     0,
                     resourceId = selectedResource?.resourceId
                 )
+                if (requestSeq != playbackRequestSeq.get()) return@launch
                 // Fetch history before setting playInfo to prevent race condition with ExoPlayer
                 val resolvedProv = com.ronbox.data.network.AvailableServersResolver.detectProviderId(subject.id, activeProvider)
                 val isPika = resolvedProv == PreferencesManager.PROVIDER_PIKASHOW
@@ -2810,6 +2890,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 val prefix = resolvedProv
                 val existingProgress = repository.getHistoryById(if (isPika) cleanSubjectId else "${prefix}_$cleanSubjectId")
                     ?: repository.getHistoryById(subject.id)
+                if (requestSeq != playbackRequestSeq.get()) return@launch
                 if (existingProgress != null) {
                     playbackProgressMs = existingProgress.seeTime
                     mediaDurationMs = existingProgress.totalTime
@@ -2824,10 +2905,14 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 selectedSubtitle = if (isDubSelected || !autoEnableSubtitles) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
                 isPlaying = true
                 playInfo = resolvedPlayInfo
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to fetch movie play info", e)
             } finally {
-                isPlaybackLoading = false
+                if (requestSeq == playbackRequestSeq.get()) {
+                    isPlaybackLoading = false
+                }
             }
         }
     }
@@ -2857,11 +2942,17 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         if (playInfo == null) {
             playInfo = PlayInfo()
         }
-        viewModelScope.launch {
+        val requestSeq = playbackRequestSeq.incrementAndGet()
+        serverSwitchJob?.cancel()
+        serverSwitchJob = null
+        isSwitchingServer = false
+        playbackLoadJob?.cancel()
+        playbackLoadJob = viewModelScope.launch {
             try {
                 if (!isAniFam && resource.resourceId.startsWith("dub_")) {
                     val dubSubjectId = resource.resourceId.substringAfter("dub_")
                     val dubDetail = repository.getDetail(dubSubjectId)
+                    if (requestSeq != playbackRequestSeq.get()) return@launch
                     if (dubDetail != null) {
                         selectedSubject = dubDetail
                         val rawSeasons = if (dubDetail.isTvShow) dubDetail.seasonList.filter { it.episodeList.isNotEmpty() }.map { it.season }.sorted() else emptyList()
@@ -2880,6 +2971,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     episodesList = repository.getEpisodes(originalSubject.id, selectedSeason)
                 }
+                if (requestSeq != playbackRequestSeq.get()) return@launch
 
                 val activeSubjectId = selectedSubject?.id ?: originalSubject.id
                 val epNum = currentEpisode?.episodeNumber ?: 1
@@ -2891,6 +2983,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     repository.getPlayInfo(activeSubjectId, 0, 0, resourceId = resource.resourceId)
                 }
+                if (requestSeq != playbackRequestSeq.get()) return@launch
                 val mergedSubs = (resolvedPlayInfo.subTitleList + previousSubs)
                     .filter { it.url.isNotBlank() }
                     .distinctBy { it.url.trim().lowercase() }
@@ -2900,10 +2993,14 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
                 selectedSubtitle = if (isDubSelected) null else (finalPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: finalPlayInfo.subTitleList.firstOrNull())
                 isPlaying = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to change resource", e)
             } finally {
-                isPlaybackLoading = false
+                if (requestSeq == playbackRequestSeq.get()) {
+                    isPlaybackLoading = false
+                }
             }
         }
     }

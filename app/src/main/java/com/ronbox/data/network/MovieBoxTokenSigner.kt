@@ -94,8 +94,13 @@ class MovieBoxTokenSigner(
         @Volatile
         private var activeTvHostIdx = 0
 
+        @Volatile
+        private var lastPinnedHost: String? = null
+
         val API_SERVERS: List<String> get() = HOST_POOL
         val TV_SERVERS: List<String> get() = TV_HOST_POOL
+
+        fun getLastPinnedHost(): String? = lastPinnedHost
 
         fun getActiveHost(isTvBff: Boolean = false): String {
             val pool = if (isTvBff) TV_HOST_POOL else HOST_POOL
@@ -107,8 +112,14 @@ class MovieBoxTokenSigner(
             val norm = url.trim().trimEnd('/').lowercase()
             val apiIdx = HOST_POOL.indexOfFirst { it.trimEnd('/').lowercase() == norm }
             val tvIdx = TV_HOST_POOL.indexOfFirst { it.trimEnd('/').lowercase() == norm }
-            if (apiIdx >= 0) activeHostIdx = apiIdx
-            if (tvIdx >= 0) activeTvHostIdx = tvIdx
+            if (apiIdx >= 0) {
+                activeHostIdx = apiIdx
+                lastPinnedHost = HOST_POOL[apiIdx]
+            }
+            if (tvIdx >= 0) {
+                activeTvHostIdx = tvIdx
+                if (apiIdx < 0) lastPinnedHost = TV_HOST_POOL[tvIdx]
+            }
             return apiIdx >= 0 || tvIdx >= 0
         }
     }

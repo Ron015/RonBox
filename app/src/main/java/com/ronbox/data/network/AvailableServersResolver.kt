@@ -149,6 +149,24 @@ object AvailableServersResolver {
     }
 
     /**
+     * Guarantees strictly ONE endpoint is marked active in any list.
+     */
+    fun enforceSingleActive(
+        list: List<InbuiltServerEndpoint>,
+        preferredUrl: String? = null
+    ): List<InbuiltServerEndpoint> {
+        if (list.isEmpty()) return list
+        val normPref = preferredUrl?.trim()?.trimEnd('/')
+        val winnerIdx = when {
+            !normPref.isNullOrBlank() -> list.indexOfFirst {
+                it.serverUrl.trim().trimEnd('/').equals(normPref, ignoreCase = true)
+            }.takeIf { it >= 0 }
+            else -> null
+        } ?: list.indexOfFirst { it.isActive }.takeIf { it >= 0 } ?: 0
+        return list.mapIndexed { idx, ep -> ep.copy(isActive = idx == winnerIdx) }
+    }
+
+    /**
      * Returns all real inbuilt server endpoints for the given title's fetch backend,
      * labeled cleanly as Server 1, Server 2, etc. (never exposing raw URLs in the UI).
      */
@@ -234,13 +252,13 @@ object AvailableServersResolver {
                 addEndpoint("https://consumet-api-tau.vercel.app", "Mirror", custom.isBlank())
             }
             else -> {
-                val activeApi = MovieBoxTokenSigner.getActiveHost(isTvBff = false)
-                val activeTv = MovieBoxTokenSigner.getActiveHost(isTvBff = true)
+                val activePreferred = MovieBoxTokenSigner.getLastPinnedHost()
+                    ?: MovieBoxTokenSigner.getActiveHost(isTvBff = false)
                 MovieBoxTokenSigner.API_SERVERS.forEachIndexed { idx, url ->
                     addEndpoint(
                         url = url,
                         role = if (idx == 0) "Primary" else "Mirror",
-                        active = url.equals(activeApi, ignoreCase = true),
+                        active = url.trim().trimEnd('/').equals(activePreferred.trim().trimEnd('/'), ignoreCase = true),
                         canPin = true
                     )
                 }
@@ -249,7 +267,7 @@ object AvailableServersResolver {
                         addEndpoint(
                             url = url,
                             role = "HD Mirror",
-                            active = url.equals(activeTv, ignoreCase = true),
+                            active = url.trim().trimEnd('/').equals(activePreferred.trim().trimEnd('/'), ignoreCase = true),
                             canPin = true
                         )
                     }
@@ -257,12 +275,7 @@ object AvailableServersResolver {
             }
         }
 
-        val normalized = if (raw.isNotEmpty() && raw.none { it.isActive }) {
-            raw.mapIndexed { idx, ep -> ep.copy(isActive = idx == 0) }
-        } else {
-            raw
-        }
-        return renumber(normalized)
+        return renumber(enforceSingleActive(raw))
     }
 
     fun getCachedEndpoints(subject: MovieSubject, prefs: PreferencesManager): List<InbuiltServerEndpoint> {
@@ -272,13 +285,11 @@ object AvailableServersResolver {
             val activeNow = when (providerId) {
                 PreferencesManager.PROVIDER_CASTLE -> CastleNetworkClient.getActiveHost()
                 PreferencesManager.PROVIDER_MOVIEBOX, PreferencesManager.PROVIDER_CINEMETA ->
-                    MovieBoxTokenSigner.getActiveHost(isTvBff = false)
-                else -> null
+                    MovieBoxTokenSigner.getLastPinnedHost() ?: MovieBoxTokenSigner.getActiveHost(isTvBff = false)
+                else -> cached.firstOrNull { it.isActive }?.serverUrl
             }
-            val updated = if (activeNow != null) {
-                cached.map { it.copy(isActive = it.serverUrl.equals(activeNow, ignoreCase = true)) }
-            } else cached
-            return updated.filterNot { it.isReachable == false }.ifEmpty { updated.take(1) }
+            val online = cached.filterNot { it.isReachable == false }.ifEmpty { cached.take(1) }
+            return enforceSingleActive(online, preferredUrl = activeNow)
         }
         return getInbuiltEndpointsForSubject(subject, prefs)
     }
@@ -322,12 +333,16 @@ object AvailableServersResolver {
         // Hide offline servers completely while keeping each server's stable name (Server 1, Server 2, etc.)
         val onlineOnly = probed.filter { it.isReachable == true }
         val baseList = if (onlineOnly.isNotEmpty()) onlineOnly else listOfNotNull(probed.firstOrNull { it.isActive } ?: probed.firstOrNull())
-        val numberedStable = renumber(baseList.sortedBy { it.latencyMs ?: Long.MAX_VALUE })
-            .let { list ->
-                if (list.isNotEmpty() && list.none { it.isActive }) {
-                    list.mapIndexed { idx, ep -> ep.copy(isActive = idx == 0) }
-                } else list
-            }
+        val latestActiveUrl = when (providerId) {
+            PreferencesManager.PROVIDER_CASTLE -> CastleNetworkClient.getActiveHost()
+            PreferencesManager.PROVIDER_MOVIEBOX, PreferencesManager.PROVIDER_CINEMETA ->
+                MovieBoxTokenSigner.getLastPinnedHost() ?: MovieBoxTokenSigner.getActiveHost(isTvBff = false)
+            else -> probeCache[providerId]?.firstOrNull { it.isActive }?.serverUrl
+        }
+        val numberedStable = enforceSingleActive(
+            renumber(baseList.sortedBy { it.latencyMs ?: Long.MAX_VALUE }),
+            preferredUrl = latestActiveUrl
+        )
         probeCache[providerId] = numberedStable
         numberedStable
     }
@@ -342,9 +357,8 @@ object AvailableServersResolver {
         if (pinned) {
             probeCache[endpoint.providerId]?.let { existing ->
                 // Preserve stable displayName and order so active server never gets renamed to Server 1
-                probeCache[endpoint.providerId] = existing
-                    .filterNot { it.isReachable == false }
-                    .map { it.copy(isActive = it.serverUrl.equals(endpoint.serverUrl, ignoreCase = true)) }
+                val online = existing.filterNot { it.isReachable == false }.ifEmpty { existing.take(1) }
+                probeCache[endpoint.providerId] = enforceSingleActive(online, preferredUrl = endpoint.serverUrl)
             }
         }
         return pinned

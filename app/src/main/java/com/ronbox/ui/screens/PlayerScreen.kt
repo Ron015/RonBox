@@ -827,8 +827,14 @@ fun PlayerScreen(
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason != androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    reason != androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+                ) {
+                    return
+                }
                 if (mediaItem != null && mediaItem.localConfiguration?.uri?.toString() == "http://dummy.mp4") {
                     val targetEpisodeId = mediaItem.mediaId
+                    if (targetEpisodeId == viewModel.currentEpisode?.episodeId) return
                     val targetEpisode = viewModel.episodesList.find { it.episodeId == targetEpisodeId }
                     if (targetEpisode != null) {
                         viewModel.selectEpisode(targetEpisode)
@@ -863,9 +869,15 @@ fun PlayerScreen(
         }
     }
 
-    // Update stream and subtitle configuration
+    // Update stream and subtitle configuration (strictly single active stream URL at a time)
+    var lastLoadedSourceKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(streamUrl, selectedCookie, subtitleUrl, viewModel.currentEpisode?.episodeId, mediaRebuildTick) {
+        val currentSourceKey = "$streamUrl|$selectedCookie|${subtitleUrl.orEmpty()}|${viewModel.currentEpisode?.episodeId.orEmpty()}|$mediaRebuildTick"
         if (streamUrl.isNotEmpty()) {
+            if (currentSourceKey == lastLoadedSourceKey && exoPlayer.playbackState != androidx.media3.common.Player.STATE_IDLE) {
+                return@LaunchedEffect
+            }
+            lastLoadedSourceKey = currentSourceKey
             playbackError = null
             isBuffering = true
             val defaultUa = when {
@@ -1066,6 +1078,9 @@ fun PlayerScreen(
             }
             val startPos = viewModel.playbackProgressMs.coerceAtLeast(0L)
 
+            // Immediately stop and clear any prior URL so two streams never buffer or play simultaneously
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
             val currentEpisode = viewModel.currentEpisode
             val episodes = viewModel.episodesList
             if (subject.isTvShow && episodes.isNotEmpty() && currentEpisode != null) {
@@ -1093,8 +1108,13 @@ fun PlayerScreen(
             exoPlayer.playWhenReady = viewModel.isPlaying
             exoPlayer.prepare()
             currentProgressMs = startPos
-        } else if (!viewModel.isPlaybackLoading) {
-            isBuffering = false
+        } else {
+            lastLoadedSourceKey = null
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+            if (!viewModel.isPlaybackLoading) {
+                isBuffering = false
+            }
         }
     }
 
@@ -1516,6 +1536,8 @@ fun PlayerScreen(
         }
         onDispose {
             com.ronbox.service.InternalPlayerNotificationHub.detach(context, exoPlayer)
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
             exoPlayer.release()
             activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, true)
