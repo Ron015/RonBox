@@ -1793,17 +1793,19 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectInbuiltServer(endpoint: com.ronbox.data.network.InbuiltServerEndpoint) {
+    fun selectInbuiltServer(
+        endpoint: com.ronbox.data.network.InbuiltServerEndpoint,
+        refreshQualities: Boolean = true,
+        resumePositionMs: Long = playbackProgressMs
+    ) {
         com.ronbox.data.network.AvailableServersResolver.pinInbuiltServer(endpoint)
-        val filtered = availableServers
+        availableServers = availableServers
             .filterNot { it.isReachable == false }
             .ifEmpty { availableServers.take(1) }
             .map { it.copy(isActive = it.serverUrl.equals(endpoint.serverUrl, ignoreCase = true)) }
-            .sortedWith(
-                compareByDescending<com.ronbox.data.network.InbuiltServerEndpoint> { it.isActive }
-                    .thenBy { it.latencyMs ?: Long.MAX_VALUE }
-            )
-        availableServers = filtered.mapIndexed { idx, ep -> ep.copy(displayName = "Server ${idx + 1}") }
+        if (refreshQualities && playInfo != null && selectedSubject != null) {
+            retryCurrentStream(resumePositionMs)
+        }
     }
 
     fun loadEpisodesForSeason(season: Int) {

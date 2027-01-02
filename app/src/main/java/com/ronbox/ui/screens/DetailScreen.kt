@@ -765,13 +765,6 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                Text(
-                                                    text = endpoint.serverUrl,
-                                                    color = TextSecondary.copy(alpha = 0.65f),
-                                                    fontSize = 9.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
                                             }
                                         }
                                     }

@@ -989,10 +989,15 @@ fun MainContent(viewModel: MovieViewModel) {
         if ((viewModel.isMusic || viewModel.isMangaDex) && activeTab == "settings") {
             BackHandler { activeTab = "home" }
         }
-        val isTopLevelTab = activeTab in listOf("home", "search", "livetv", "download")
+        val isTopLevelTab = activeTab in listOf("home", "search", "livetv", "download", "profile")
         val showChromeBars = !showMusicShell && !showMangaShell && viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying
 
         var tabBeforeHistory by remember { mutableStateOf("home") }
+        var tabBeforeSearch by remember { mutableStateOf("home") }
+
+        BackHandler(enabled = showChromeBars && activeTab == "search") {
+            activeTab = tabBeforeSearch
+        }
 
         Scaffold(
             containerColor = ObsidianDark,
@@ -1001,17 +1006,20 @@ fun MainContent(viewModel: MovieViewModel) {
                     RonBoxTopBar(
                         activeTab = activeTab,
                         isLoggedIn = viewModel.isLoggedIn,
+                        onSearchClick = {
+                            if (activeTab != "search") tabBeforeSearch = activeTab
+                            activeTab = "search"
+                        },
                         onHistoryClick = {
                             tabBeforeHistory = activeTab
                             activeTab = "history"
                         },
-                        onProfileClick = { activeTab = "profile" },
                         onSettingsClick = { activeTab = "settings" }
                     )
                 }
             },
             bottomBar = {
-                if (showChromeBars && (isTopLevelTab || activeTab == "profile")) {
+                if (showChromeBars && isTopLevelTab && activeTab != "search") {
                     RonBoxFloatingBottomBar(
                         activeTab = activeTab,
                         isForceUpdateActive = isForceUpdateActive,

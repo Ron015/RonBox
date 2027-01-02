@@ -433,6 +433,9 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         com.ronbox.ui.player.MxPlayerProState().apply {
             controlsAutoHideSec = globalPlayerPrefs.playerAutoHideSeconds
             subSizeScale = globalPlayerPrefs.playerDefaultSubtitleScale
+            subColorHex = globalPlayerPrefs.playerDefaultSubtitleColor
+            subStyle = globalPlayerPrefs.playerDefaultSubtitleStyle
+            subPosition = globalPlayerPrefs.playerDefaultSubtitlePosition
             audioBoostPercent = globalPlayerPrefs.playerDefaultAudioBoost
             skipSilenceEnabled = globalPlayerPrefs.playerSkipSilenceDefault
         }
@@ -1213,6 +1216,53 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         exoPlayer.setPlaybackSpeed(selectedSpeed)
     }
 
+    val openExternalPlayerAction: () -> Unit = {
+        val activeEp = viewModel.currentEpisode
+        val activeTitle = if (subject.isTvShow && activeEp != null) {
+            "${subject.name} S${activeEp.seasonNumber}E${activeEp.episodeNumber}"
+        } else subject.name
+        exoPlayer.pause()
+        viewModel.isPlaying = false
+        com.ronbox.ui.player.ExternalPlayerHelper.openInExternalPlayer(
+            context = context,
+            streamUrl = streamUrl,
+            title = activeTitle,
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+            cookie = selectedCookie.takeIf { it.isNotBlank() },
+            subtitleUrl = subtitleUrl?.takeIf { it.startsWith("http") },
+            showName = subject.name,
+            currentEpisodeId = activeEp?.episodeId.orEmpty(),
+            currentSeason = activeEp?.seasonNumber ?: viewModel.selectedSeason,
+            currentEpNumber = activeEp?.episodeNumber ?: 1,
+            episodes = if (subject.isTvShow) viewModel.getExternalOverlayEpisodes() else emptyList(),
+            onNavigateEpisode = { target, cb -> viewModel.resolveEpisodeForExternal(target, cb) },
+            onDownloadCurrent = { viewModel.downloadCurrentFromExternalOverlay(context) }
+        )
+    }
+    val openExternalDownloaderAction: () -> Unit = {
+        val ext = when {
+            streamUrl.contains(".m3u8", ignoreCase = true) -> "m3u8"
+            streamUrl.contains(".mpd", ignoreCase = true) -> "mpd"
+            else -> "mp4"
+        }
+        val activeTitle = if (subject.isTvShow && viewModel.currentEpisode != null) {
+            "${subject.name}_S${viewModel.selectedSeason}E${viewModel.currentEpisode!!.episodeNumber}.$ext"
+        } else "${subject.name}.$ext"
+        val hdrs = com.ronbox.download.DownloadHeaders.build(
+            selectedCookie,
+            com.ronbox.download.DownloadHeaders.defaultUserAgent(streamUrl),
+            streamUrl
+        )
+        com.ronbox.ui.player.ExternalPlayerHelper.openInExternalDownloader(
+            context = context,
+            url = streamUrl,
+            filename = activeTitle,
+            cookie = hdrs["Cookie"],
+            referer = hdrs["Referer"],
+            userAgent = hdrs["User-Agent"]
+        )
+    }
+
     com.ronbox.ui.player.MxPlayerProEffectsHost(
         context = context,
         exoPlayer = exoPlayer,
@@ -1222,52 +1272,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         currentResizeMode = currentResizeMode,
         onResizeModeChange = { currentResizeMode = it },
         onNightModeChange = { isNightMode = it },
-        onOpenExternalPlayer = {
-            val activeEp = viewModel.currentEpisode
-            val activeTitle = if (subject.isTvShow && activeEp != null) {
-                "${subject.name} S${activeEp.seasonNumber}E${activeEp.episodeNumber}"
-            } else subject.name
-            exoPlayer.pause()
-            viewModel.isPlaying = false
-            com.ronbox.ui.player.ExternalPlayerHelper.openInExternalPlayer(
-                context = context,
-                streamUrl = streamUrl,
-                title = activeTitle,
-                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
-                cookie = selectedCookie.takeIf { it.isNotBlank() },
-                subtitleUrl = subtitleUrl?.takeIf { it.startsWith("http") },
-                showName = subject.name,
-                currentEpisodeId = activeEp?.episodeId.orEmpty(),
-                currentSeason = activeEp?.seasonNumber ?: viewModel.selectedSeason,
-                currentEpNumber = activeEp?.episodeNumber ?: 1,
-                episodes = if (subject.isTvShow) viewModel.getExternalOverlayEpisodes() else emptyList(),
-                onNavigateEpisode = { target, cb -> viewModel.resolveEpisodeForExternal(target, cb) },
-                onDownloadCurrent = { viewModel.downloadCurrentFromExternalOverlay(context) }
-            )
-        },
-        onOpenExternalDownloader = {
-            val ext = when {
-                streamUrl.contains(".m3u8", ignoreCase = true) -> "m3u8"
-                streamUrl.contains(".mpd", ignoreCase = true) -> "mpd"
-                else -> "mp4"
-            }
-            val activeTitle = if (subject.isTvShow && viewModel.currentEpisode != null) {
-                "${subject.name}_S${viewModel.selectedSeason}E${viewModel.currentEpisode!!.episodeNumber}.$ext"
-            } else "${subject.name}.$ext"
-            val hdrs = com.ronbox.download.DownloadHeaders.build(
-                selectedCookie,
-                com.ronbox.download.DownloadHeaders.defaultUserAgent(streamUrl),
-                streamUrl
-            )
-            com.ronbox.ui.player.ExternalPlayerHelper.openInExternalDownloader(
-                context = context,
-                url = streamUrl,
-                filename = activeTitle,
-                cookie = hdrs["Cookie"],
-                referer = hdrs["Referer"],
-                userAgent = hdrs["User-Agent"]
-            )
-        },
+        onOpenExternalPlayer = openExternalPlayerAction,
+        onOpenExternalDownloader = openExternalDownloaderAction,
         getPlayerView = { mainPlayerViewRef }
     )
 
@@ -1933,16 +1939,6 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                 }
 
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    // Compact active Server badge + ping dropdown
-                                    PlayerServerBadge(
-                                        servers = viewModel.availableServers,
-                                        compact = false,
-                                        onSelectServer = { ep ->
-                                            viewModel.selectInbuiltServer(ep)
-                                            Toast.makeText(context, "Switched to ${ep.displayName}", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-
                                     // Cast to TV button
                                     IconButton(onClick = {
                                         if (castButtonRef != null) {
@@ -1959,11 +1955,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         )
                                     }
 
-                                    // Pro Controls (EQ, Subtitles, Zoom, Mirror, Sleep Timer, A-B Loop, Speed, Audio Boost, Screenshot)
-                                    IconButton(onClick = { proState.showDialog = true }) {
+                                    // Unified Player Settings (Playback, Speed up to 8x, Subtitles, EQ, Display & Tools)
+                                    IconButton(
+                                        onClick = { activeSheet = "player_settings" },
+                                        modifier = Modifier.testTag("player_fullscreen_settings_button")
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Tune,
-                                            contentDescription = "Pro Controls",
+                                            imageVector = Icons.Filled.Settings,
+                                            contentDescription = "Player Settings",
                                             tint = if (proState.hasActiveTool) AccentAmber else Color.White,
                                             modifier = Modifier.size(22.dp)
                                         )
@@ -2420,15 +2419,6 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                             )
                                         }
 
-                                        // Pro Controls (EQ, Subtitles, Zoom, Mirror, Sleep Timer, A-B Loop, Boost, Screenshot)
-                                        IconButton(onClick = { proState.showDialog = true }) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Tune,
-                                                contentDescription = "Pro Controls",
-                                                tint = if (proState.hasActiveTool) AccentAmber else Color.White,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
                                     }
 
                                     // Night Mode
@@ -2458,16 +2448,6 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
-
-                                    // Compact active Server badge + ping dropdown
-                                    PlayerServerBadge(
-                                        servers = viewModel.availableServers,
-                                        compact = true,
-                                        onSelectServer = { ep ->
-                                            viewModel.selectInbuiltServer(ep)
-                                            Toast.makeText(context, "Switched to ${ep.displayName}", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
 
                                     // HW / SW Decoder Badge
                                     Surface(
@@ -2961,10 +2941,24 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                         effectiveDetectors = effectiveDetectors,
                         exoPlayer = exoPlayer,
                         context = context,
+                        prefs = globalPlayerPrefs,
+                        proState = proState,
                         isCastConnected = isCastConnected,
                         castButtonRef = castButtonRef,
                         selectedSpeed = selectedSpeed,
                         onSpeedChange = { selectedSpeed = it },
+                        isHardwareDecoder = isHardwareDecoder,
+                        onToggleDecoder = {
+                            isHardwareDecoder = !isHardwareDecoder
+                            val modeName = if (isHardwareDecoder) "Hardware Decoder (HW)" else "Software Decoder (SW)"
+                            Toast.makeText(context, modeName, Toast.LENGTH_SHORT).show()
+                        },
+                        currentResizeMode = currentResizeMode,
+                        onResizeModeChange = { currentResizeMode = it },
+                        onNightModeChange = { isNightMode = it },
+                        onCaptureScreenshot = { com.ronbox.ui.player.captureVideoScreenshot(context, mainPlayerViewRef) },
+                        onOpenExternalPlayer = openExternalPlayerAction,
+                        onOpenExternalDownloader = openExternalDownloaderAction,
                         onActiveSheetChange = { activeSheet = it }
                     )
                 } else if (viewModel.isAniFam && viewModel.activeW2GRoom != null) {
@@ -3501,6 +3495,96 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     maxLines = 1,
                                     softWrap = false
                                 )
+                            }
+                        }
+
+                        // 2b. Servers Selector directly before Resources (online only, stable names, NO URLs)
+                        val onlinePlayerServers = remember(viewModel.availableServers) {
+                            viewModel.availableServers.filterNot { it.isReachable == false }
+                        }
+                        if (onlinePlayerServers.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 14.dp)
+                            ) {
+                                Text(
+                                    text = "Servers",
+                                    color = TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    onlinePlayerServers.forEach { ep ->
+                                        val isActiveServer = ep.isActive
+                                        val dotColor = when {
+                                            ep.latencyMs != null && ep.latencyMs < 400 -> Color(0xFF4ADE80)
+                                            ep.latencyMs != null && ep.latencyMs < 900 -> Color(0xFFFBBF24)
+                                            else -> Color(0xFF4ADE80)
+                                        }
+                                        val pingText = ep.latencyMs?.let { "${it}ms" } ?: "Online"
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isActiveServer) CinematicRed.copy(alpha = 0.2f) else Color(0xFF222227),
+                                            border = BorderStroke(
+                                                width = if (isActiveServer) 1.25.dp else 0.75.dp,
+                                                color = if (isActiveServer) CinematicRed else Color.White.copy(alpha = 0.14f)
+                                            ),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    if (!isActiveServer) {
+                                                        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                                        viewModel.selectInbuiltServer(
+                                                            ep,
+                                                            refreshQualities = true,
+                                                            resumePositionMs = pos
+                                                        )
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Switched to ${ep.displayName} · Refreshing qualities",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                                .testTag("player_server_chip_${ep.displayName.lowercase().replace(" ", "_")}")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(dotColor)
+                                                )
+                                                Text(
+                                                    text = ep.displayName,
+                                                    color = if (isActiveServer) Color.White else TextPrimary,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = if (isActiveServer) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "· $pingText",
+                                                    color = if (isActiveServer) Color(0xFFFFD0D0) else TextSecondary,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -4346,9 +4430,24 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 effectiveDetectors = effectiveDetectors,
                 exoPlayer = exoPlayer,
                 context = context,
+                prefs = globalPlayerPrefs,
+                proState = proState,
                 isCastConnected = isCastConnected,
+                castButtonRef = castButtonRef,
                 selectedSpeed = selectedSpeed,
                 onSpeedChange = { selectedSpeed = it },
+                isHardwareDecoder = isHardwareDecoder,
+                onToggleDecoder = {
+                    isHardwareDecoder = !isHardwareDecoder
+                    val modeName = if (isHardwareDecoder) "Hardware Decoder (HW)" else "Software Decoder (SW)"
+                    Toast.makeText(context, modeName, Toast.LENGTH_SHORT).show()
+                },
+                currentResizeMode = currentResizeMode,
+                onResizeModeChange = { currentResizeMode = it },
+                onNightModeChange = { isNightMode = it },
+                onCaptureScreenshot = { com.ronbox.ui.player.captureVideoScreenshot(context, mainPlayerViewRef) },
+                onOpenExternalPlayer = openExternalPlayerAction,
+                onOpenExternalDownloader = openExternalDownloaderAction,
                 onActiveSheetChange = { activeSheet = it }
             )
         }
@@ -4412,109 +4511,6 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             },
             onDismiss = { showPlayerDownloadQualitySheet = false }
         )
-    }
-}
-
-@Composable
-private fun PlayerServerBadge(
-    servers: List<com.ronbox.data.network.InbuiltServerEndpoint>,
-    compact: Boolean,
-    onSelectServer: (com.ronbox.data.network.InbuiltServerEndpoint) -> Unit
-) {
-    val online = remember(servers) { servers.filterNot { it.isReachable == false } }
-    if (online.isEmpty()) return
-    val active = online.firstOrNull { it.isActive } ?: online.first()
-    var expanded by remember { mutableStateOf(false) }
-
-    val shortTag = active.displayName.replace("Server ", "S")
-    val label = if (compact) {
-        active.latencyMs?.let { "$shortTag · ${it}ms" } ?: shortTag
-    } else {
-        active.shortLabel()
-    }
-    val dotColor = when {
-        active.latencyMs != null && active.latencyMs < 400 -> Color(0xFF4ADE80)
-        active.latencyMs != null && active.latencyMs < 900 -> Color(0xFFFBBF24)
-        else -> Color(0xFF4ADE80)
-    }
-
-    Box {
-        Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = Color.Black.copy(alpha = 0.55f),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
-            modifier = Modifier
-                .padding(horizontal = 3.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { expanded = true }
-                .testTag("player_server_badge")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Text(
-                    text = label,
-                    color = Color.White,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.background(ObsidianCard)
-        ) {
-            online.forEach { ep ->
-                val isCurrent = ep.serverUrl.equals(active.serverUrl, ignoreCase = true)
-                val pingDot = when {
-                    isCurrent -> Color(0xFF4ADE80)
-                    ep.latencyMs != null && ep.latencyMs < 400 -> Color(0xFF4ADE80)
-                    ep.latencyMs != null && ep.latencyMs < 900 -> Color(0xFFFBBF24)
-                    else -> Color(0xFF60A5FA)
-                }
-                DropdownMenuItem(
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(pingDot)
-                            )
-                            Text(
-                                text = ep.displayName,
-                                color = if (isCurrent) Color.White else TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
-                            )
-                            Text(
-                                text = ep.latencyMs?.let { "${it}ms" } ?: "Online",
-                                color = if (isCurrent) Color(0xFFBBF7D0) else TextSecondary,
-                                fontSize = 10.5.sp
-                            )
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelectServer(ep)
-                    }
-                )
-            }
-        }
     }
 }
 
@@ -4623,18 +4619,32 @@ private fun OnlinePlayerPortraitActiveSheet(
     effectiveDetectors: List<com.ronbox.data.model.ResourceDetector>,
     exoPlayer: androidx.media3.exoplayer.ExoPlayer,
     context: android.content.Context,
+    prefs: com.ronbox.data.preferences.PreferencesManager,
+    proState: com.ronbox.ui.player.MxPlayerProState,
     isCastConnected: Boolean,
     castButtonRef: androidx.mediarouter.app.MediaRouteButton?,
     selectedSpeed: Float,
     onSpeedChange: (Float) -> Unit,
+    isHardwareDecoder: Boolean,
+    onToggleDecoder: () -> Unit,
+    currentResizeMode: Int,
+    onResizeModeChange: (Int) -> Unit,
+    onNightModeChange: (Boolean) -> Unit,
+    onCaptureScreenshot: () -> Unit,
+    onOpenExternalPlayer: () -> Unit,
+    onOpenExternalDownloader: () -> Unit,
     onActiveSheetChange: (String?) -> Unit
 ) {
+    val isSubSettingsPage = activeSheet in listOf("speed", "subtitle_style", "eq", "sleep_timer", "language", "subtitle", "quality")
+    BackHandler(enabled = activeSheet != "player_settings" && isSubSettingsPage) {
+        onActiveSheetChange("player_settings")
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianDark)
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 16.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
             .verticalScroll(rememberScrollState())
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -4643,258 +4653,182 @@ private fun OnlinePlayerPortraitActiveSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = when (activeSheet) {
-                        "player_settings" -> "Playback Settings"
-                        "language" -> "Select language"
-                        "season" -> "${viewModel.seasonsList.size} seasons"
-                        "subtitle" -> "Select subtitle"
-                        "quality" -> "Select quality"
-                        "speed" -> "Playback speed"
-                        "episodes" -> "All episodes"
-                        else -> ""
-                    },
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFE2E8F0)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isSubSettingsPage) {
+                        IconButton(onClick = { onActiveSheetChange("player_settings") }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Settings", tint = Color(0xFFE2E8F0))
+                        }
+                    }
+                    Text(
+                        text = when (activeSheet) {
+                            "player_settings" -> "Playback Settings"
+                            "language" -> "Select language"
+                            "season" -> "${viewModel.seasonsList.size} seasons"
+                            "subtitle" -> "Select subtitle"
+                            "subtitle_style" -> "Subtitle Style & Size"
+                            "quality" -> "Select quality"
+                            "speed" -> "Playback speed (up to 8x)"
+                            "eq" -> "Equalizer & Boost"
+                            "sleep_timer" -> "Sleep Timer"
+                            "episodes" -> "All episodes"
+                            else -> ""
+                        },
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFE2E8F0)
+                    )
+                }
                 IconButton(onClick = { onActiveSheetChange(null) }) {
                     Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
                 }
             }
 
             HorizontalDivider(
-                modifier = Modifier.padding(vertical = 12.dp),
+                modifier = Modifier.padding(vertical = 10.dp),
                 color = Color.Gray.copy(alpha = 0.2f)
             )
 
-            if (activeSheet == "player_settings") {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { castButtonRef?.performClick() }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (isCastConnected) Icons.Filled.CastConnected else Icons.Filled.Cast,
-                                contentDescription = null,
-                                tint = if (isCastConnected) Color(0xFF10B981) else Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text("Cast to TV", color = Color.White, fontSize = 14.sp)
-                        }
-                        Text(
-                            text = if (isCastConnected) "Connected (Playing on TV)" else "Not connected",
-                            color = if (isCastConnected) Color(0xFF10B981) else CinematicRed,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
+            when (activeSheet) {
+                "player_settings" -> {
                     val currentDub = viewModel.selectedResource?.name ?: if (viewModel.isAniFam) "Sub" else "Original"
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onActiveSheetChange("language") }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text(if (viewModel.isAniFam) "Audio / Track" else "Audio Dub Language", color = Color.White, fontSize = 14.sp)
-                        }
-                        Text(currentDub, color = CinematicRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
-
                     val currentSub = viewModel.selectedSubtitle?.language ?: "Off"
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onActiveSheetChange("subtitle") }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.ClosedCaption, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text("Subtitles", color = Color.White, fontSize = 14.sp)
-                        }
-                        Text(currentSub, color = CinematicRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onActiveSheetChange("speed") }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Speed, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text("Playback Speed", color = Color.White, fontSize = 14.sp)
-                        }
-                        Text("${selectedSpeed}x", color = CinematicRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
-
                     val currentQuality = viewModel.selectedStream?.quality ?: "Auto"
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onActiveSheetChange("quality") }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    com.ronbox.ui.player.UnifiedPlayerSettingsRows(
+                        context = context,
+                        prefs = prefs,
+                        proState = proState,
+                        isCastConnected = isCastConnected,
+                        onCastClick = { castButtonRef?.performClick() },
+                        currentDubLabel = currentDub,
+                        dubRowTitle = if (viewModel.isAniFam) "Audio / Track" else "Audio Dub Language",
+                        currentSubtitleLabel = currentSub,
+                        currentQualityLabel = currentQuality,
+                        selectedSpeed = selectedSpeed,
+                        isTvShow = subject.isTvShow,
+                        isHardwareDecoder = isHardwareDecoder,
+                        onToggleDecoder = onToggleDecoder,
+                        currentResizeMode = currentResizeMode,
+                        onResizeModeChange = onResizeModeChange,
+                        onNightModeChange = onNightModeChange,
+                        currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                        onCaptureScreenshot = onCaptureScreenshot,
+                        onOpenExternalPlayer = onOpenExternalPlayer,
+                        onOpenExternalDownloader = onOpenExternalDownloader,
+                        onNavigateSubSheet = { onActiveSheetChange(it) }
+                    )
+                }
+                "speed" -> com.ronbox.ui.player.UnifiedSpeedSelectorContent(
+                    currentSpeed = selectedSpeed,
+                    onSpeedChange = { speedVal ->
+                        onSpeedChange(speedVal)
+                        prefs.playerDefaultSpeed = speedVal
+                    }
+                )
+                "subtitle_style" -> com.ronbox.ui.player.UnifiedSubtitleStyleContent(
+                    proState = proState,
+                    prefs = prefs
+                )
+                "eq" -> com.ronbox.ui.player.UnifiedEqAndBoostContent(
+                    proState = proState,
+                    prefs = prefs
+                )
+                "sleep_timer" -> com.ronbox.ui.player.UnifiedSleepTimerContent(
+                    sleepTimerRemainingSec = proState.sleepTimerRemainingSec,
+                    onSelectMinutes = { mins ->
+                        proState.sleepTimerRemainingSec = mins * 60
+                        android.widget.Toast.makeText(
+                            context,
+                            if (mins == 0) "Sleep timer off" else "Sleep timer set to ${mins}m",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                        onActiveSheetChange("player_settings")
+                    }
+                )
+                else -> {
+                    val itemsList = when (activeSheet) {
+                        "language" -> effectiveDetectors.ifEmpty { subject.resourceDetectors }
+                        "season" -> viewModel.seasonsList
+                        "subtitle" -> listOf("None") + playInfo.subTitleList.map { it.language }
+                        "quality" -> playInfo.streamList
+                        "episodes" -> viewModel.episodesList
+                        else -> emptyList()
+                    }
+                    val cols = if (activeSheet == "episodes") 4 else 2
+                    val chunked = itemsList.chunked(cols)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text("Video Quality", color = Color.White, fontSize = 14.sp)
-                        }
-                        Text(currentQuality, color = CinematicRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
-
-                    if (subject.isTvShow) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onActiveSheetChange("episodes") }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(16.dp))
-                                Text("Episodes List", color = Color.White, fontSize = 14.sp)
-                            }
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                }
-            } else {
-                val itemsList = when (activeSheet) {
-                    "language" -> effectiveDetectors.ifEmpty { subject.resourceDetectors }
-                    "season" -> viewModel.seasonsList
-                    "subtitle" -> listOf("None") + playInfo.subTitleList.map { it.language }
-                    "quality" -> playInfo.streamList
-                    "speed" -> listOf("0.5x", "0.75x", "1.0x (Normal)", "1.25x", "1.5x", "2.0x")
-                    "episodes" -> viewModel.episodesList
-                    else -> emptyList()
-                }
-                val cols = if (activeSheet == "episodes") 4 else 2
-                val chunked = itemsList.chunked(cols)
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    chunked.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            rowItems.forEach { item ->
-                                val isSelected = when (activeSheet) {
-                                    "language" -> viewModel.selectedResource == item
-                                    "season" -> viewModel.selectedSeason == item
-                                    "subtitle" -> if (item == "None") viewModel.selectedSubtitle == null else viewModel.selectedSubtitle?.language == item
-                                    "quality" -> viewModel.selectedStream?.quality == (item as com.ronbox.data.model.StreamItem).quality
-                                    "speed" -> {
-                                        val currentSpeed = exoPlayer.playbackParameters.speed
-                                        val itemSpeed = when (item as String) {
-                                            "0.5x" -> 0.5f
-                                            "0.75x" -> 0.75f
-                                            "1.0x (Normal)" -> 1.0f
-                                            "1.25x" -> 1.25f
-                                            "1.5x" -> 1.5f
-                                            "2.0x" -> 2.0f
-                                            else -> 1.0f
-                                        }
-                                        Math.abs(currentSpeed - itemSpeed) < 0.05f
+                        chunked.forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                rowItems.forEach { item ->
+                                    val isSelected = when (activeSheet) {
+                                        "language" -> viewModel.selectedResource == item
+                                        "season" -> viewModel.selectedSeason == item
+                                        "subtitle" -> if (item == "None") viewModel.selectedSubtitle == null else viewModel.selectedSubtitle?.language == item
+                                        "quality" -> viewModel.selectedStream?.quality == (item as com.ronbox.data.model.StreamItem).quality
+                                        "episodes" -> viewModel.currentEpisode?.episodeId == (item as com.ronbox.data.model.Episode).episodeId
+                                        else -> false
                                     }
-                                    "episodes" -> viewModel.currentEpisode?.episodeId == (item as com.ronbox.data.model.Episode).episodeId
-                                    else -> false
-                                }
 
-                                Button(
-                                    onClick = {
-                                        when (activeSheet) {
-                                            "language" -> viewModel.selectLanguageResource(item as com.ronbox.data.model.ResourceDetector)
-                                            "season" -> viewModel.loadEpisodesForSeason(item as Int)
-                                            "subtitle" -> {
-                                                if (item == "None") {
-                                                    viewModel.selectedSubtitle = null
-                                                } else {
-                                                    val found = playInfo.subTitleList.find { it.language == item }
-                                                    if (found != null) viewModel.selectedSubtitle = found
+                                    Button(
+                                        onClick = {
+                                            when (activeSheet) {
+                                                "language" -> viewModel.selectLanguageResource(item as com.ronbox.data.model.ResourceDetector)
+                                                "season" -> viewModel.loadEpisodesForSeason(item as Int)
+                                                "subtitle" -> {
+                                                    if (item == "None") {
+                                                        viewModel.selectedSubtitle = null
+                                                    } else {
+                                                        val found = playInfo.subTitleList.find { it.language == item }
+                                                        if (found != null) viewModel.selectedSubtitle = found
+                                                    }
+                                                }
+                                                "quality" -> {
+                                                    val prevPos = exoPlayer.currentPosition
+                                                    if (prevPos > 0) {
+                                                        viewModel.playbackProgressMs = prevPos
+                                                    }
+                                                    val streamItem = item as com.ronbox.data.model.StreamItem
+                                                    viewModel.selectedStream = streamItem
+                                                    viewModel.setDefaultStreamQualityPref(streamItem.quality)
+                                                    android.widget.Toast.makeText(context, "Quality: ${streamItem.quality}", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                                "episodes" -> {
+                                                    viewModel.selectEpisode(item as com.ronbox.data.model.Episode)
                                                 }
                                             }
-                                            "quality" -> {
-                                                val prevPos = exoPlayer.currentPosition
-                                                if (prevPos > 0) {
-                                                    viewModel.playbackProgressMs = prevPos
-                                                }
-                                                val streamItem = item as com.ronbox.data.model.StreamItem
-                                                viewModel.selectedStream = streamItem
-                                                viewModel.setDefaultStreamQualityPref(streamItem.quality)
-                                                android.widget.Toast.makeText(context, "Quality: ${streamItem.quality}", android.widget.Toast.LENGTH_SHORT).show()
-                                            }
-                                            "speed" -> {
-                                                val speedVal = when (item as String) {
-                                                    "0.5x" -> 0.5f
-                                                    "0.75x" -> 0.75f
-                                                    "1.0x (Normal)" -> 1.0f
-                                                    "1.25x" -> 1.25f
-                                                    "1.5x" -> 1.5f
-                                                    "2.0x" -> 2.0f
-                                                    else -> 1.0f
-                                                }
-                                                onSpeedChange(speedVal)
-                                            }
-                                            "episodes" -> {
-                                                viewModel.selectEpisode(item as com.ronbox.data.model.Episode)
-                                            }
-                                        }
-                                        onActiveSheetChange(null)
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isSelected) Color(0xFF115E59) else Color(0xFF2D2D30)
-                                    ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                ) {
-                                    Text(
-                                        text = when (activeSheet) {
-                                            "language" -> (item as com.ronbox.data.model.ResourceDetector).name
-                                            "season" -> "Season ${(item as Int).toString().padStart(2, '0')}"
-                                            "subtitle" -> item as String
-                                            "quality" -> (item as com.ronbox.data.model.StreamItem).quality
-                                            "speed" -> item as String
-                                            "episodes" -> (item as com.ronbox.data.model.Episode).episodeNumber.toString().padStart(2, '0')
-                                            else -> ""
+                                            onActiveSheetChange(null)
                                         },
-                                        color = if (isSelected) Color(0xFF2DD4BF) else Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isSelected) Color(0xFF115E59) else Color(0xFF2D2D30)
+                                        ),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                    ) {
+                                        Text(
+                                            text = when (activeSheet) {
+                                                "language" -> (item as com.ronbox.data.model.ResourceDetector).name
+                                                "season" -> "Season ${(item as Int).toString().padStart(2, '0')}"
+                                                "subtitle" -> item as String
+                                                "quality" -> (item as com.ronbox.data.model.StreamItem).quality
+                                                "episodes" -> (item as com.ronbox.data.model.Episode).episodeNumber.toString().padStart(2, '0')
+                                                else -> ""
+                                            },
+                                            color = if (isSelected) Color(0xFF2DD4BF) else Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
                                 }
-                            }
-                            if (rowItems.size < cols) {
-                                Spacer(modifier = Modifier.weight((cols - rowItems.size).toFloat()))
+                                if (rowItems.size < cols) {
+                                    Spacer(modifier = Modifier.weight((cols - rowItems.size).toFloat()))
+                                }
                             }
                         }
                     }
@@ -4913,9 +4847,20 @@ private fun OnlinePlayerFullscreenActiveSheet(
     effectiveDetectors: List<com.ronbox.data.model.ResourceDetector>,
     exoPlayer: androidx.media3.exoplayer.ExoPlayer,
     context: android.content.Context,
+    prefs: com.ronbox.data.preferences.PreferencesManager,
+    proState: com.ronbox.ui.player.MxPlayerProState,
     isCastConnected: Boolean,
+    castButtonRef: androidx.mediarouter.app.MediaRouteButton?,
     selectedSpeed: Float,
     onSpeedChange: (Float) -> Unit,
+    isHardwareDecoder: Boolean,
+    onToggleDecoder: () -> Unit,
+    currentResizeMode: Int,
+    onResizeModeChange: (Int) -> Unit,
+    onNightModeChange: (Boolean) -> Unit,
+    onCaptureScreenshot: () -> Unit,
+    onOpenExternalPlayer: () -> Unit,
+    onOpenExternalDownloader: () -> Unit,
     onActiveSheetChange: (String?) -> Unit
 ) {
     Box(
@@ -5107,283 +5052,206 @@ private fun OnlinePlayerFullscreenActiveSheet(
                 }
             }
         } else {
-            val isPlayerSheet = activeSheet == "subtitle" || activeSheet == "quality" || activeSheet == "speed" || activeSheet == "language" || activeSheet == "season" || activeSheet == "player_settings"
+            val isSubSettingsPage = activeSheet in listOf("speed", "subtitle_style", "eq", "sleep_timer", "language", "subtitle", "quality")
+            val isPlayerSheet = isSubSettingsPage || activeSheet == "season" || activeSheet == "player_settings"
             Card(
                 modifier = Modifier
                     .align(if (isPlayerSheet) Alignment.Center else Alignment.BottomCenter)
-                    .padding(if (isPlayerSheet) 24.dp else 0.dp)
-                    .fillMaxWidth(if (isPlayerSheet) 0.6f else 1f)
-                    .fillMaxHeight(if (isPlayerSheet) 0.85f else 0.6f)
+                    .padding(if (isPlayerSheet) 20.dp else 0.dp)
+                    .fillMaxWidth(if (isPlayerSheet) 0.68f else 1f)
+                    .fillMaxHeight(if (isPlayerSheet) 0.88f else 0.6f)
                     .clickable(enabled = false) {},
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E20)),
+                colors = CardDefaults.cardColors(containerColor = ObsidianDark),
                 shape = if (isPlayerSheet) RoundedCornerShape(16.dp) else RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(if (!isPlayerSheet) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(20.dp)
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .verticalScroll(rememberScrollState())
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = when (activeSheet) {
-                                "player_settings" -> "Playback Settings"
-                                "language" -> "Select language"
-                                "season" -> "${viewModel.seasonsList.size} seasons"
-                                "subtitle" -> "Select subtitle"
-                                "quality" -> "Select quality"
-                                "speed" -> "Playback speed"
-                                "episodes" -> "All episodes"
-                                else -> ""
-                            },
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFE2E8F0)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isSubSettingsPage) {
+                                IconButton(onClick = { onActiveSheetChange("player_settings") }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Settings", tint = Color(0xFFE2E8F0))
+                                }
+                            }
+                            Text(
+                                text = when (activeSheet) {
+                                    "player_settings" -> "Playback Settings"
+                                    "language" -> "Select language"
+                                    "season" -> "${viewModel.seasonsList.size} seasons"
+                                    "subtitle" -> "Select subtitle"
+                                    "subtitle_style" -> "Subtitle Style & Size"
+                                    "quality" -> "Select quality"
+                                    "speed" -> "Playback speed (up to 8x)"
+                                    "eq" -> "Equalizer & Boost"
+                                    "sleep_timer" -> "Sleep Timer"
+                                    "episodes" -> "All episodes"
+                                    else -> ""
+                                },
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFE2E8F0)
+                            )
+                        }
                         IconButton(onClick = { onActiveSheetChange(null) }) {
                             Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
                         }
                     }
 
-                    if (activeSheet == "player_settings") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            var castButton2 by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<androidx.mediarouter.app.MediaRouteButton?>(null) }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { castButton2?.performClick() }
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Tv, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Text("Cast to TV", color = Color.White, fontSize = 14.sp)
-                                    AndroidView(
-                                        factory = { ctx ->
-                                            val themeCtx = android.view.ContextThemeWrapper(ctx, androidx.appcompat.R.style.Theme_AppCompat)
-                                            androidx.mediarouter.app.MediaRouteButton(themeCtx).apply {
-                                                com.google.android.gms.cast.framework.CastButtonFactory.setUpMediaRouteButton(themeCtx, this)
-                                                castButton2 = this
-                                                alpha = 0f
-                                            }
-                                        },
-                                        modifier = Modifier.size(1.dp)
-                                    )
-                                }
-                                Text(
-                                    text = if (isCastConnected) "Connected (Playing on TV)" else "Not connected",
-                                    color = if (isCastConnected) Color(0xFF10B981) else CinematicRed,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        color = Color.Gray.copy(alpha = 0.2f)
+                    )
 
+                    when (activeSheet) {
+                        "player_settings" -> {
                             val currentDub = viewModel.selectedResource?.name ?: if (viewModel.isAniFam) "Sub" else "Original"
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onActiveSheetChange("language") }
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Text(if (viewModel.isAniFam) "Audio / Track" else "Audio Dub Language", color = Color.White, fontSize = 14.sp)
-                                }
-                                Text(currentDub, color = CinematicRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            }
-
                             val currentSub = viewModel.selectedSubtitle?.language ?: "Off"
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onActiveSheetChange("subtitle") }
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.ClosedCaption, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Text("Subtitles", color = Color.White, fontSize = 14.sp)
-                                }
-                                Text(currentSub, color = CinematicRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onActiveSheetChange("speed") }
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Speed, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Text("Playback Speed", color = Color.White, fontSize = 14.sp)
-                                }
-                                Text("${selectedSpeed}x", color = CinematicRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            }
-
                             val currentQuality = viewModel.selectedStream?.quality ?: "Auto"
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onActiveSheetChange("quality") }
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Text("Video Quality", color = Color.White, fontSize = 14.sp)
-                                }
-                                Text(currentQuality, color = CinematicRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            }
-
-                            if (subject.isTvShow) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onActiveSheetChange("episodes") }
-                                        .padding(vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                        Spacer(modifier = Modifier.width(16.dp))
-                                        Text("Episodes List", color = Color.White, fontSize = 14.sp)
-                                    }
-                                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(20.dp))
-                                }
-                            }
+                            com.ronbox.ui.player.UnifiedPlayerSettingsRows(
+                                context = context,
+                                prefs = prefs,
+                                proState = proState,
+                                isCastConnected = isCastConnected,
+                                onCastClick = { castButtonRef?.performClick() },
+                                currentDubLabel = currentDub,
+                                dubRowTitle = if (viewModel.isAniFam) "Audio / Track" else "Audio Dub Language",
+                                currentSubtitleLabel = currentSub,
+                                currentQualityLabel = currentQuality,
+                                selectedSpeed = selectedSpeed,
+                                isTvShow = subject.isTvShow,
+                                isHardwareDecoder = isHardwareDecoder,
+                                onToggleDecoder = onToggleDecoder,
+                                currentResizeMode = currentResizeMode,
+                                onResizeModeChange = onResizeModeChange,
+                                onNightModeChange = onNightModeChange,
+                                currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                                onCaptureScreenshot = onCaptureScreenshot,
+                                onOpenExternalPlayer = onOpenExternalPlayer,
+                                onOpenExternalDownloader = onOpenExternalDownloader,
+                                onNavigateSubSheet = { onActiveSheetChange(it) }
+                            )
                         }
-                    } else {
-                        val itemsList = when (activeSheet) {
-                            "language" -> effectiveDetectors.ifEmpty { subject.resourceDetectors }
-                            "season" -> viewModel.seasonsList
-                            "subtitle" -> listOf("None") + playInfo.subTitleList.map { it.language }
-                            "quality" -> playInfo.streamList
-                            "speed" -> listOf("0.5x", "0.75x", "1.0x (Normal)", "1.25x", "1.5x", "2.0x")
-                            "episodes" -> viewModel.episodesList
-                            else -> emptyList()
-                        }
-                        val cols = if (activeSheet == "episodes") 4 else 2
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
-                        ) {
+                        "speed" -> com.ronbox.ui.player.UnifiedSpeedSelectorContent(
+                            currentSpeed = selectedSpeed,
+                            onSpeedChange = { speedVal ->
+                                onSpeedChange(speedVal)
+                                prefs.playerDefaultSpeed = speedVal
+                            }
+                        )
+                        "subtitle_style" -> com.ronbox.ui.player.UnifiedSubtitleStyleContent(
+                            proState = proState,
+                            prefs = prefs
+                        )
+                        "eq" -> com.ronbox.ui.player.UnifiedEqAndBoostContent(
+                            proState = proState,
+                            prefs = prefs
+                        )
+                        "sleep_timer" -> com.ronbox.ui.player.UnifiedSleepTimerContent(
+                            sleepTimerRemainingSec = proState.sleepTimerRemainingSec,
+                            onSelectMinutes = { mins ->
+                                proState.sleepTimerRemainingSec = mins * 60
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (mins == 0) "Sleep timer off" else "Sleep timer set to ${mins}m",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                onActiveSheetChange("player_settings")
+                            }
+                        )
+                        else -> {
+                            val itemsList = when (activeSheet) {
+                                "language" -> effectiveDetectors.ifEmpty { subject.resourceDetectors }
+                                "season" -> viewModel.seasonsList
+                                "subtitle" -> listOf("None") + playInfo.subTitleList.map { it.language }
+                                "quality" -> playInfo.streamList
+                                "episodes" -> viewModel.episodesList
+                                else -> emptyList()
+                            }
+                            val cols = if (activeSheet == "episodes") 4 else 2
                             val chunked = itemsList.chunked(cols)
-                            items(chunked.size) { index ->
-                                val rowItems = chunked[index]
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    rowItems.forEach { item ->
-                                        val isSelected = when (activeSheet) {
-                                            "language" -> viewModel.selectedResource == item
-                                            "season" -> viewModel.selectedSeason == item
-                                            "subtitle" -> if (item == "None") viewModel.selectedSubtitle == null else viewModel.selectedSubtitle?.language == item
-                                            "quality" -> viewModel.selectedStream?.quality == (item as com.ronbox.data.model.StreamItem).quality
-                                            "speed" -> {
-                                                val currentSpeed = exoPlayer.playbackParameters.speed
-                                                val itemSpeed = when (item as String) {
-                                                    "0.5x" -> 0.5f
-                                                    "0.75x" -> 0.75f
-                                                    "1.0x (Normal)" -> 1.0f
-                                                    "1.25x" -> 1.25f
-                                                    "1.5x" -> 1.5f
-                                                    "2.0x" -> 2.0f
-                                                    else -> 1.0f
-                                                }
-                                                Math.abs(currentSpeed - itemSpeed) < 0.05f
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                chunked.forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        rowItems.forEach { item ->
+                                            val isSelected = when (activeSheet) {
+                                                "language" -> viewModel.selectedResource == item
+                                                "season" -> viewModel.selectedSeason == item
+                                                "subtitle" -> if (item == "None") viewModel.selectedSubtitle == null else viewModel.selectedSubtitle?.language == item
+                                                "quality" -> viewModel.selectedStream?.quality == (item as com.ronbox.data.model.StreamItem).quality
+                                                "episodes" -> viewModel.currentEpisode?.episodeId == (item as com.ronbox.data.model.Episode).episodeId
+                                                else -> false
                                             }
-                                            "episodes" -> viewModel.currentEpisode?.episodeId == (item as com.ronbox.data.model.Episode).episodeId
-                                            else -> false
-                                        }
 
-                                        Button(
-                                            onClick = {
-                                                when (activeSheet) {
-                                                    "language" -> viewModel.selectLanguageResource(item as com.ronbox.data.model.ResourceDetector)
-                                                    "season" -> viewModel.loadEpisodesForSeason(item as Int)
-                                                    "subtitle" -> {
-                                                        if (item == "None") {
-                                                            viewModel.selectedSubtitle = null
-                                                        } else {
-                                                            val found = playInfo.subTitleList.find { it.language == item }
-                                                            if (found != null) viewModel.selectedSubtitle = found
+                                            Button(
+                                                onClick = {
+                                                    when (activeSheet) {
+                                                        "language" -> viewModel.selectLanguageResource(item as com.ronbox.data.model.ResourceDetector)
+                                                        "season" -> viewModel.loadEpisodesForSeason(item as Int)
+                                                        "subtitle" -> {
+                                                            if (item == "None") {
+                                                                viewModel.selectedSubtitle = null
+                                                            } else {
+                                                                val found = playInfo.subTitleList.find { it.language == item }
+                                                                if (found != null) viewModel.selectedSubtitle = found
+                                                            }
+                                                        }
+                                                        "quality" -> {
+                                                            val prevPos = exoPlayer.currentPosition
+                                                            if (prevPos > 0) {
+                                                                viewModel.playbackProgressMs = prevPos
+                                                            }
+                                                            val streamItem = item as com.ronbox.data.model.StreamItem
+                                                            viewModel.selectedStream = streamItem
+                                                            viewModel.setDefaultStreamQualityPref(streamItem.quality)
+                                                            android.widget.Toast.makeText(context, "Quality: ${streamItem.quality}", android.widget.Toast.LENGTH_SHORT).show()
+                                                        }
+                                                        "episodes" -> {
+                                                            viewModel.selectEpisode(item as com.ronbox.data.model.Episode)
                                                         }
                                                     }
-                                                    "quality" -> {
-                                                        val prevPos = exoPlayer.currentPosition
-                                                        if (prevPos > 0) {
-                                                            viewModel.playbackProgressMs = prevPos
-                                                        }
-                                                        val streamItem = item as com.ronbox.data.model.StreamItem
-                                                        viewModel.selectedStream = streamItem
-                                                        viewModel.setDefaultStreamQualityPref(streamItem.quality)
-                                                        android.widget.Toast.makeText(context, "Quality: ${streamItem.quality}", android.widget.Toast.LENGTH_SHORT).show()
-                                                    }
-                                                    "speed" -> {
-                                                        val speedVal = when (item as String) {
-                                                            "0.5x" -> 0.5f
-                                                            "0.75x" -> 0.75f
-                                                            "1.0x (Normal)" -> 1.0f
-                                                            "1.25x" -> 1.25f
-                                                            "1.5x" -> 1.5f
-                                                            "2.0x" -> 2.0f
-                                                            else -> 1.0f
-                                                        }
-                                                        onSpeedChange(speedVal)
-                                                    }
-                                                    "episodes" -> {
-                                                        viewModel.selectEpisode(item as com.ronbox.data.model.Episode)
-                                                    }
-                                                }
-                                                onActiveSheetChange(null)
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = if (isSelected) Color(0xFF115E59) else Color(0xFF2D2D30)
-                                            ),
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                        ) {
-                                            Text(
-                                                text = when (activeSheet) {
-                                                    "language" -> (item as com.ronbox.data.model.ResourceDetector).name
-                                                    "season" -> "Season ${(item as Int).toString().padStart(2, '0')}"
-                                                    "subtitle" -> item as String
-                                                    "quality" -> (item as com.ronbox.data.model.StreamItem).quality
-                                                    "speed" -> item as String
-                                                    "episodes" -> (item as com.ronbox.data.model.Episode).episodeNumber.toString().padStart(2, '0')
-                                                    else -> ""
+                                                    onActiveSheetChange(null)
                                                 },
-                                                color = if (isSelected) Color(0xFF2DD4BF) else Color.White,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (isSelected) Color(0xFF115E59) else Color(0xFF2D2D30)
+                                                ),
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                            ) {
+                                                Text(
+                                                    text = when (activeSheet) {
+                                                        "language" -> (item as com.ronbox.data.model.ResourceDetector).name
+                                                        "season" -> "Season ${(item as Int).toString().padStart(2, '0')}"
+                                                        "subtitle" -> item as String
+                                                        "quality" -> (item as com.ronbox.data.model.StreamItem).quality
+                                                        "episodes" -> (item as com.ronbox.data.model.Episode).episodeNumber.toString().padStart(2, '0')
+                                                        else -> ""
+                                                    },
+                                                    color = if (isSelected) Color(0xFF2DD4BF) else Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
                                         }
-                                    }
-                                    if (rowItems.size < cols) {
-                                        Spacer(modifier = Modifier.weight((cols - rowItems.size).toFloat()))
+                                        if (rowItems.size < cols) {
+                                            Spacer(modifier = Modifier.weight((cols - rowItems.size).toFloat()))
+                                        }
                                     }
                                 }
                             }
@@ -6832,56 +6700,14 @@ fun OfflinePlayerScreen(
                                 }
                             }
                         } else if (activeOfflineSheet == "speed") {
-                            val speedOptions = listOf("0.5x", "0.75x", "1.0x (Normal)", "1.25x", "1.5x", "2.0x")
-                            val chunked = speedOptions.chunked(2)
-                            LazyColumn(
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
-                            ) {
-                                items(chunked.size) { index ->
-                                    val rowItems = chunked[index]
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        rowItems.forEach { item ->
-                                            val speedVal = when (item) {
-                                                "0.5x" -> 0.5f
-                                                "0.75x" -> 0.75f
-                                                "1.0x (Normal)" -> 1.0f
-                                                "1.25x" -> 1.25f
-                                                "1.5x" -> 1.5f
-                                                "2.0x" -> 2.0f
-                                                else -> 1.0f
-                                            }
-                                            val isSelected = Math.abs(selectedOfflineSpeed - speedVal) < 0.05f
-                                            Button(
-                                                onClick = {
-                                                    selectedOfflineSpeed = speedVal
-                                                    exoPlayer.setPlaybackSpeed(speedVal)
-                                                    activeOfflineSheet = null
-                                                },
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = if (isSelected) Color(0xFF115E59) else Color(0xFF2D2D30)
-                                                ),
-                                                shape = RoundedCornerShape(8.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                            ) {
-                                                Text(
-                                                    text = item,
-                                                    color = if (isSelected) Color(0xFF2DD4BF) else Color.White,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                            }
-                                        }
-                                        if (rowItems.size == 1) {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
+                            Box(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                com.ronbox.ui.player.UnifiedSpeedSelectorContent(
+                                    currentSpeed = selectedOfflineSpeed,
+                                    onSpeedChange = { speedVal ->
+                                        selectedOfflineSpeed = speedVal
+                                        exoPlayer.setPlaybackSpeed(speedVal)
                                     }
-                                }
+                                )
                             }
                         }
                     }

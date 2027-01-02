@@ -53,6 +53,9 @@ fun SettingsScreen(
     var showLoginForm by remember { mutableStateOf(false) }
     var showMxNoLoginDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    var showPlayerSettingsScreen by remember { mutableStateOf(false) }
+    val globalPrefs = remember(context) { com.ronbox.data.preferences.PreferencesManager(context) }
+    var playerSummaryVersion by remember { mutableStateOf(0) }
     val history by viewModel.historyList.collectAsState()
     val favorites by viewModel.favoritesList.collectAsState()
 
@@ -68,6 +71,20 @@ fun SettingsScreen(
                 viewModel.syncAniFamHistory()
             }
         }
+    }
+
+    if (showPlayerSettingsScreen) {
+        com.ronbox.ui.components.AdvancedPlayerSettingsScreen(
+            prefs = globalPrefs,
+            onBack = {
+                playerSummaryVersion++
+                showPlayerSettingsScreen = false
+            },
+            onSettingsChanged = {
+                playerSummaryVersion++
+            }
+        )
+        return
     }
 
     BackHandler(enabled = showLoginForm) {
@@ -203,24 +220,47 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("settings_back_button")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("settings_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = TextPrimary
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Settings",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Global preferences & controls",
+                                fontSize = 11.5.sp,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = CinematicRed.copy(alpha = 0.16f),
+                        border = BorderStroke(0.75.dp, CinematicRed.copy(alpha = 0.4f))
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimary
+                        Text(
+                            text = "v2.2",
+                            color = CinematicRed,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
-                    Text(
-                        text = "Settings",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -866,64 +906,63 @@ fun SettingsScreen(
                             modifier = Modifier.padding(horizontal = 14.dp)
                         )
 
-                        // Player Preferences Row inside PREFERENCES
-                        var showPlayerPrefsDialog by remember { mutableStateOf(false) }
-                        var skipIntroEnabled by remember { mutableStateOf(downloadPrefs.skipIntroEnabled) }
-                        var nextEpTimingMode by remember { mutableStateOf(downloadPrefs.nextEpisodeTimingMode) }
-                        var nextEpCustomMins by remember { mutableStateOf(downloadPrefs.nextEpisodeCustomMinutes) }
+                        // Player Preferences Row inside PREFERENCES (opens full-screen Player Settings)
+                        val skipIntroEnabled = remember(playerSummaryVersion) { globalPrefs.skipIntroEnabled }
+                        val nextEpTimingMode = remember(playerSummaryVersion) { globalPrefs.nextEpisodeTimingMode }
+                        val nextEpCustomMins = remember(playerSummaryVersion) { globalPrefs.nextEpisodeCustomMinutes }
+                        val defaultSpeedVal = remember(playerSummaryVersion) { globalPrefs.playerDefaultSpeed }
                         val nextEpSummary = when (nextEpTimingMode) {
-                            "from_start" -> "Next Ep: From Start"
-                            "custom" -> "Next Ep: Last ${nextEpCustomMins}m"
-                            else -> "Next Ep: Last 5m"
+                            "from_start" -> "From Start"
+                            "custom" -> "Last ${nextEpCustomMins}m"
+                            else -> "Last 5m"
                         }
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { showPlayerPrefsDialog = true }
-                                .padding(14.dp),
+                                .clickable { showPlayerSettingsScreen = true }
+                                .padding(14.dp)
+                                .testTag("settings_player_row"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = "Player",
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF2DD4BF).copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = "Player",
+                                        tint = Color(0xFF2DD4BF),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(
-                                        text = "Player",
+                                        text = "Player Settings",
                                         fontSize = 15.sp,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "Skip Intro: ${if (skipIntroEnabled) "On" else "Off"} • ${downloadPrefs.playerDoubleTapSeekSec}s seek • $nextEpSummary",
+                                        text = "${com.ronbox.ui.player.formatSpeedLabel(defaultSpeedVal)} · Subtitles · Intro ${if (skipIntroEnabled) "On" else "Off"} · Next $nextEpSummary",
                                         fontSize = 12.sp,
-                                        color = TextSecondary
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                             Icon(
                                 imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
+                                contentDescription = "Open Player Settings",
                                 tint = TextSecondary,
                                 modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        if (showPlayerPrefsDialog) {
-                            com.ronbox.ui.components.AdvancedPlayerSettingsDialog(
-                                prefs = downloadPrefs,
-                                onDismiss = { showPlayerPrefsDialog = false },
-                                onSettingsChanged = {
-                                    skipIntroEnabled = downloadPrefs.skipIntroEnabled
-                                    nextEpTimingMode = downloadPrefs.nextEpisodeTimingMode
-                                    nextEpCustomMins = downloadPrefs.nextEpisodeCustomMinutes
-                                }
                             )
                         }
 
@@ -1252,7 +1291,7 @@ fun SettingsScreen(
                 var showClearPinnedDialog by remember { mutableStateOf(false) }
 
                 Text(
-                    text = "V2.0 CONTROLS & STORAGE",
+                    text = "PLAYBACK & STORAGE",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextSecondary.copy(alpha = 0.8f),

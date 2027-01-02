@@ -278,7 +278,7 @@ object AvailableServersResolver {
             val updated = if (activeNow != null) {
                 cached.map { it.copy(isActive = it.serverUrl.equals(activeNow, ignoreCase = true)) }
             } else cached
-            return renumber(updated.filterNot { it.isReachable == false }.ifEmpty { updated.take(1) })
+            return updated.filterNot { it.isReachable == false }.ifEmpty { updated.take(1) }
         }
         return getInbuiltEndpointsForSubject(subject, prefs)
     }
@@ -319,21 +319,17 @@ object AvailableServersResolver {
             }.awaitAll()
         }
 
-        // Hide offline servers completely! Only show online/reachable servers sorted by ping.
+        // Hide offline servers completely while keeping each server's stable name (Server 1, Server 2, etc.)
         val onlineOnly = probed.filter { it.isReachable == true }
-        val sortedOnline = (if (onlineOnly.isNotEmpty()) onlineOnly else listOfNotNull(probed.firstOrNull { it.isActive } ?: probed.firstOrNull()))
-            .sortedWith(
-                compareByDescending<InbuiltServerEndpoint> { it.isActive }
-                    .thenBy { it.latencyMs ?: Long.MAX_VALUE }
-            )
+        val baseList = if (onlineOnly.isNotEmpty()) onlineOnly else listOfNotNull(probed.firstOrNull { it.isActive } ?: probed.firstOrNull())
+        val numberedStable = renumber(baseList.sortedBy { it.latencyMs ?: Long.MAX_VALUE })
             .let { list ->
                 if (list.isNotEmpty() && list.none { it.isActive }) {
                     list.mapIndexed { idx, ep -> ep.copy(isActive = idx == 0) }
                 } else list
             }
-        val numbered = renumber(sortedOnline)
-        probeCache[providerId] = numbered
-        numbered
+        probeCache[providerId] = numberedStable
+        numberedStable
     }
 
     fun pinInbuiltServer(endpoint: InbuiltServerEndpoint): Boolean {
@@ -345,15 +341,10 @@ object AvailableServersResolver {
         }
         if (pinned) {
             probeCache[endpoint.providerId]?.let { existing ->
-                val updated = existing
+                // Preserve stable displayName and order so active server never gets renamed to Server 1
+                probeCache[endpoint.providerId] = existing
                     .filterNot { it.isReachable == false }
                     .map { it.copy(isActive = it.serverUrl.equals(endpoint.serverUrl, ignoreCase = true)) }
-                probeCache[endpoint.providerId] = renumber(
-                    updated.sortedWith(
-                        compareByDescending<InbuiltServerEndpoint> { it.isActive }
-                            .thenBy { it.latencyMs ?: Long.MAX_VALUE }
-                    )
-                )
             }
         }
         return pinned

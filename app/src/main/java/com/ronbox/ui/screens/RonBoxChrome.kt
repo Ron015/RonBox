@@ -51,8 +51,8 @@ import com.ronbox.ui.viewmodel.MovieViewModel
 fun RonBoxTopBar(
     activeTab: String,
     isLoggedIn: Boolean,
+    onSearchClick: () -> Unit,
     onHistoryClick: () -> Unit,
-    onProfileClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
     Surface(
@@ -104,7 +104,8 @@ fun RonBoxTopBar(
                             "search" -> "Discover & Search"
                             "livetv" -> "Live Channels"
                             "download" -> "Download/RonBox"
-                            else -> "v2.0"
+                            "profile" -> "Account & Library"
+                            else -> "v2.2"
                         }
                         if (subtitle.isNotEmpty()) {
                             Text(
@@ -117,11 +118,40 @@ fun RonBoxTopBar(
                     }
                 }
 
-                // Right actions: History, Profile & Settings on top
+                // Right actions: Search, History & Settings on top bar
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    IconButton(
+                        onClick = onSearchClick,
+                        modifier = Modifier.testTag("top_search_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (activeTab == "search") CinematicRed.copy(alpha = 0.22f)
+                                    else ObsidianCard
+                                )
+                                .border(
+                                    1.dp,
+                                    if (activeTab == "search") AccentAmber.copy(alpha = 0.55f)
+                                    else Color.White.copy(alpha = 0.1f),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search",
+                                tint = if (activeTab == "search") AccentAmber else TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = onHistoryClick,
                         modifier = Modifier.testTag("top_history_button")
@@ -142,35 +172,6 @@ fun RonBoxTopBar(
                                 imageVector = Icons.Filled.History,
                                 contentDescription = "Watch History",
                                 tint = TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onProfileClick,
-                        modifier = Modifier.testTag("top_profile_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isLoggedIn) CinematicRed.copy(alpha = 0.22f)
-                                    else ObsidianCard
-                                )
-                                .border(
-                                    1.dp,
-                                    if (isLoggedIn) AccentAmber.copy(alpha = 0.55f)
-                                    else Color.White.copy(alpha = 0.1f),
-                                    CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isLoggedIn) Icons.Filled.Person else Icons.Outlined.Person,
-                                contentDescription = "Profile",
-                                tint = if (isLoggedIn) AccentAmber else TextPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -232,9 +233,9 @@ fun RonBoxFloatingBottomBar(
         } else {
             listOf(
                 RonBoxNavItem("home", "Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
-                RonBoxNavItem("search", "Search", Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
                 RonBoxNavItem("livetv", "Live TV", Icons.Filled.LiveTv, Icons.Outlined.LiveTv, "nav_livetv"),
-                RonBoxNavItem("download", "Downloads", Icons.Filled.Download, Icons.Outlined.Download, "nav_download")
+                RonBoxNavItem("download", "Downloads", Icons.Filled.Download, Icons.Outlined.Download, "nav_download"),
+                RonBoxNavItem("profile", "Profile", Icons.Filled.Person, Icons.Outlined.Person, "nav_profile")
             )
         }
     }

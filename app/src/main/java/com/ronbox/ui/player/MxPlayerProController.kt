@@ -103,6 +103,7 @@ fun applyMxSubtitleAndSurfaceStyle(
         "yellow" -> AndroidColor.parseColor("#FFE042")
         "cyan" -> AndroidColor.parseColor("#38BDF8")
         "green" -> AndroidColor.parseColor("#4ADE80")
+        "orange" -> AndroidColor.parseColor("#FB923C")
         else -> AndroidColor.WHITE
     }
     val subBgColor = if (proState.subStyle == "box") {

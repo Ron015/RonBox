@@ -494,8 +494,8 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putInt("player_auto_hide_seconds", value.coerceIn(0, 30)).apply()
 
     var playerDefaultSpeed: Float
-        get() = prefs.getFloat("player_default_speed", 1.0f).coerceIn(0.5f, 3.0f)
-        set(value) = prefs.edit().putFloat("player_default_speed", value.coerceIn(0.5f, 3.0f)).apply()
+        get() = prefs.getFloat("player_default_speed", 1.0f).coerceIn(0.25f, 8.0f)
+        set(value) = prefs.edit().putFloat("player_default_speed", value.coerceIn(0.25f, 8.0f)).apply()
 
     /** "fit", "zoom", or "fill" */
     var playerDefaultResizeMode: String
@@ -503,12 +503,27 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putString("player_default_resize_mode", value).apply()
 
     var playerDefaultSubtitleScale: Float
-        get() = prefs.getFloat("player_default_subtitle_scale", 1.0f).coerceIn(0.75f, 1.75f)
-        set(value) = prefs.edit().putFloat("player_default_subtitle_scale", value.coerceIn(0.75f, 1.75f)).apply()
+        get() = prefs.getFloat("player_default_subtitle_scale", 1.0f).coerceIn(0.6f, 2.2f)
+        set(value) = prefs.edit().putFloat("player_default_subtitle_scale", value.coerceIn(0.6f, 2.2f)).apply()
+
+    /** "white", "yellow", "cyan", "green", or "orange" */
+    var playerDefaultSubtitleColor: String
+        get() = prefs.getString("player_default_subtitle_color", "white") ?: "white"
+        set(value) = prefs.edit().putString("player_default_subtitle_color", value).apply()
+
+    /** "outline", "box", "shadow", or "none" */
+    var playerDefaultSubtitleStyle: String
+        get() = prefs.getString("player_default_subtitle_style", "outline") ?: "outline"
+        set(value) = prefs.edit().putString("player_default_subtitle_style", value).apply()
+
+    /** "bottom", "middle", or "top" */
+    var playerDefaultSubtitlePosition: String
+        get() = prefs.getString("player_default_subtitle_position", "bottom") ?: "bottom"
+        set(value) = prefs.edit().putString("player_default_subtitle_position", value).apply()
 
     var playerDefaultAudioBoost: Int
-        get() = prefs.getInt("player_default_audio_boost", 0).coerceIn(0, 100)
-        set(value) = prefs.edit().putInt("player_default_audio_boost", value.coerceIn(0, 100)).apply()
+        get() = prefs.getInt("player_default_audio_boost", 0).coerceIn(0, 200)
+        set(value) = prefs.edit().putInt("player_default_audio_boost", value.coerceIn(0, 200)).apply()
 
     var playerSkipSilenceDefault: Boolean
         get() = prefs.getBoolean("player_skip_silence_default", false)
