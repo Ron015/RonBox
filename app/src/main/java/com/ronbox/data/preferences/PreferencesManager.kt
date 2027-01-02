@@ -18,6 +18,9 @@ class PreferencesManager(context: Context) {
         const val PROVIDER_HIANIME = "hianime"
         const val PROVIDER_CONSUMET = "consumet"
         const val PROVIDER_MANGADEX = "mangadex"
+        const val PROVIDER_ARCHIVE = "archive"
+        const val PROVIDER_PLUTO = "pluto"
+        const val PROVIDER_CINEMETA = "cinemeta"
         const val KEY_ACTIVE_PROVIDER = "active_provider"
         const val KEY_ENABLED_PROVIDERS = "enabled_providers"
         const val KEY_SP_CODE = "sp_code"
@@ -59,7 +62,10 @@ class PreferencesManager(context: Context) {
             PROVIDER_MANGADEX,
             PROVIDER_CASTLE,
             PROVIDER_MXPLAYER,
-            PROVIDER_PIKASHOW
+            PROVIDER_PIKASHOW,
+            PROVIDER_ARCHIVE,
+            PROVIDER_PLUTO,
+            PROVIDER_CINEMETA
         )
 
         fun providerDisplayName(id: String): String = when (id) {
@@ -72,6 +78,9 @@ class PreferencesManager(context: Context) {
             PROVIDER_CASTLE -> "Castle"
             PROVIDER_MXPLAYER -> "MX Player"
             PROVIDER_PIKASHOW -> "PikaShow"
+            PROVIDER_ARCHIVE -> "Internet Archive"
+            PROVIDER_PLUTO -> "Pluto TV"
+            PROVIDER_CINEMETA -> "Cinemeta"
             PROVIDER_MUSIC -> "Music"
             else -> id
         }
@@ -228,6 +237,15 @@ class PreferencesManager(context: Context) {
 
     val isMangaDex: Boolean
         get() = activeProvider == PROVIDER_MANGADEX
+
+    val isArchive: Boolean
+        get() = activeProvider == PROVIDER_ARCHIVE
+
+    val isPluto: Boolean
+        get() = activeProvider == PROVIDER_PLUTO
+
+    val isCinemeta: Boolean
+        get() = activeProvider == PROVIDER_CINEMETA
 
     /** Self-hosted aniwatch-api base, e.g. https://your-host */
     var hiAnimeBaseUrl: String

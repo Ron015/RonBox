@@ -279,9 +279,14 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             PreferencesManager.PROVIDER_ANIFAM -> list.filter { it.id.startsWith("anifam_") || it.subjectId.startsWith("anifam_") }
             PreferencesManager.PROVIDER_MXPLAYER -> list.filter { it.id.startsWith("mxplayer_") || it.subjectId.startsWith("mxplayer_") }
             PreferencesManager.PROVIDER_PIKASHOW -> list.filter { it.id.startsWith("pikashow_") || it.subjectId.startsWith("pikashow_") }
+            PreferencesManager.PROVIDER_ARCHIVE -> list.filter { it.id.startsWith("archive_") || it.subjectId.startsWith("archive_") }
+            PreferencesManager.PROVIDER_PLUTO -> list.filter { it.id.startsWith("pluto_") || it.subjectId.startsWith("pluto_") }
+            PreferencesManager.PROVIDER_CINEMETA -> list.filter { it.id.startsWith("cinemeta_") || it.subjectId.startsWith("cinemeta_") }
             else -> list.filter {
                 !it.id.startsWith("anifam_") && !it.id.startsWith("castle_") && !it.id.startsWith("mxplayer_") && !it.id.startsWith("pikashow_") &&
-                !it.subjectId.startsWith("anifam_") && !it.subjectId.startsWith("castle_") && !it.subjectId.startsWith("mxplayer_") && !it.subjectId.startsWith("pikashow_")
+                !it.id.startsWith("archive_") && !it.id.startsWith("pluto_") && !it.id.startsWith("cinemeta_") &&
+                !it.subjectId.startsWith("anifam_") && !it.subjectId.startsWith("castle_") && !it.subjectId.startsWith("mxplayer_") && !it.subjectId.startsWith("pikashow_") &&
+                !it.subjectId.startsWith("archive_") && !it.subjectId.startsWith("pluto_") && !it.subjectId.startsWith("cinemeta_")
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -302,6 +307,19 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     val isHiAnime get() = prefs.isHiAnime
     val isConsumet get() = prefs.isConsumet
     val isMangaDex get() = prefs.isMangaDex
+    val isArchive: Boolean
+        get() = activeProvider == PreferencesManager.PROVIDER_ARCHIVE
+    val isPluto: Boolean
+        get() = activeProvider == PreferencesManager.PROVIDER_PLUTO
+    val isCinemeta: Boolean
+        get() = activeProvider == PreferencesManager.PROVIDER_CINEMETA
+
+    // Cross-provider available servers for the currently open movie/show
+    var availableServers by mutableStateOf<List<com.ronbox.data.network.AvailableServerMatch>>(emptyList())
+        private set
+    var isLoadingServers by mutableStateOf(false)
+        private set
+    private var serverSearchJob: kotlinx.coroutines.Job? = null
     val isAniFam: Boolean
         get() = activeProvider == PreferencesManager.PROVIDER_ANIFAM
 
@@ -1621,12 +1639,17 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 val fullDetail = repository.getDetail(subject.id)
                 if (fullDetail != null) {
                     setupSubjectWithDetail(fullDetail)
-                    if (isAniFam || isCastle || isMxPlayer) {
+                    val subjectProv = com.ronbox.data.network.AvailableServersResolver.detectProviderId(fullDetail.id, activeProvider)
+                    if (subjectProv == PreferencesManager.PROVIDER_ANIFAM ||
+                        subjectProv == PreferencesManager.PROVIDER_CASTLE ||
+                        subjectProv == PreferencesManager.PROVIDER_MXPLAYER ||
+                        subjectProv == PreferencesManager.PROVIDER_ARCHIVE
+                    ) {
                         detailRecommendations = repository.getDetailRec(subject.id)
                     }
                     
                     val currentAutoMatch = selectedResource
-                    if (!isAniFam && currentAutoMatch != null && currentAutoMatch.resourceId.startsWith("dub_")) {
+                    if (subjectProv != PreferencesManager.PROVIDER_ANIFAM && currentAutoMatch != null && currentAutoMatch.resourceId.startsWith("dub_")) {
                         val dubSubjectId = currentAutoMatch.resourceId.substringAfter("dub_")
                         val dubDetail = repository.getDetail(dubSubjectId)
                         if (dubDetail != null) {
@@ -1648,6 +1671,55 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 isLoadingEpisodes = false
             }
         }
+    }
+
+    fun resolveAvailableServers(subject: MovieSubject, forceRefresh: Boolean = false) {
+        serverSearchJob?.cancel()
+        val cached = if (!forceRefresh) com.ronbox.data.network.AvailableServersResolver.getCached(subject) else null
+        val currentProv = com.ronbox.data.network.AvailableServersResolver.detectProviderId(subject.id, activeProvider)
+        if (!cached.isNullOrEmpty() && cached.size > 1) {
+            availableServers = cached
+            isLoadingServers = false
+            return
+        }
+        availableServers = listOf(
+            com.ronbox.data.network.AvailableServerMatch(
+                providerId = currentProv,
+                providerLabel = PreferencesManager.providerDisplayName(currentProv),
+                subject = subject,
+                score = 120,
+                isCurrent = true
+            )
+        )
+        isLoadingServers = true
+        serverSearchJob = viewModelScope.launch {
+            try {
+                val results = com.ronbox.data.network.AvailableServersResolver.findAllServers(
+                    subject = subject,
+                    repository = repository,
+                    prefs = prefs,
+                    forceRefresh = forceRefresh
+                )
+                if (selectedSubject?.id == subject.id ||
+                    com.ronbox.data.network.AvailableServersResolver.cleanTitleForSearch(selectedSubject?.name.orEmpty())
+                        .equals(com.ronbox.data.network.AvailableServersResolver.cleanTitleForSearch(subject.name), ignoreCase = true)
+                ) {
+                    availableServers = results
+                }
+            } finally {
+                isLoadingServers = false
+            }
+        }
+    }
+
+    fun selectServerMatch(match: com.ronbox.data.network.AvailableServerMatch) {
+        val current = selectedSubject
+        if (current != null && current.id == match.subject.id) return
+        // Preserve full discovered server list with the newly chosen server highlighted
+        availableServers = availableServers
+            .map { it.copy(isCurrent = it.subject.id == match.subject.id) }
+            .sortedWith(compareByDescending<com.ronbox.data.network.AvailableServerMatch> { it.isCurrent }.thenByDescending { it.score })
+        selectSubject(match.subject)
     }
 
     fun loadEpisodesForSeason(season: Int) {
@@ -1710,15 +1782,13 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 // Fetch saved watch history for THIS specific episode BEFORE setting currentEpisode
-                val isPika = isPikaShow || subject.id.startsWith("pikashow_")
-                val cleanSubjectId = if (isPika) subject.id else subject.id.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_").removePrefix("mxplayer_")
-                val prefix = when {
-                    isPika -> "pikashow"
-                    isMxPlayer -> "mxplayer"
-                    isCastle -> "castle"
-                    isAniFam -> "anifam"
-                    else -> "moviebox"
-                }
+                val resolvedProv = com.ronbox.data.network.AvailableServersResolver.detectProviderId(subject.id, activeProvider)
+                val isPika = resolvedProv == PreferencesManager.PROVIDER_PIKASHOW
+                val cleanSubjectId = if (isPika) subject.id else subject.id
+                    .removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_")
+                    .removePrefix("mxplayer_").removePrefix("archive_").removePrefix("pluto_")
+                    .removePrefix("cinemeta_")
+                val prefix = resolvedProv
                 val historyId = if (isPika) "${cleanSubjectId}_S${episode.seasonNumber}_E${episode.episodeNumber}" else "${prefix}_${cleanSubjectId}_S${episode.seasonNumber}_E${episode.episodeNumber}"
                 val existingProgress = repository.getHistoryById(historyId)
                     ?: repository.getHistoryById("${subject.id}_S${episode.seasonNumber}_E${episode.episodeNumber}")
@@ -1735,8 +1805,18 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 playbackProgressMs = resumePos
                 mediaDurationMs = existingProgress?.totalTime ?: 0L
 
+                var targetSubjectId = subject.id
+                if (targetSubjectId.startsWith(com.ronbox.data.network.CinemetaClient.PREFIX)) {
+                    val servers = availableServers.filter { it.providerId != PreferencesManager.PROVIDER_CINEMETA }
+                        .ifEmpty {
+                            com.ronbox.data.network.AvailableServersResolver.findAllServers(subject, repository, prefs)
+                                .filter { it.providerId != PreferencesManager.PROVIDER_CINEMETA }
+                        }
+                    servers.firstOrNull()?.subject?.id?.let { targetSubjectId = it }
+                }
+
                 val resolvedPlayInfo = repository.getPlayInfo(
-                    subject.id,
+                    targetSubjectId,
                     episode.seasonNumber,
                     episode.episodeNumber,
                     resourceId = selectedResource?.resourceId
@@ -2127,7 +2207,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun selectMovieDirect() {
         val subject = selectedSubject ?: return
-        if (subject.id.startsWith("tmdb_") && !isAniFam) {
+        if ((subject.id.startsWith("tmdb_") && !isAniFam) || subject.id.startsWith(com.ronbox.data.network.CinemetaClient.PREFIX)) {
             isPlaybackLoading = true
             selectedStream = null
             if (playInfo == null) {
@@ -2135,24 +2215,31 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             }
             viewModelScope.launch {
                 try {
-                    val searchResults = repository.search(subject.name)
-                    val matched = searchResults.firstOrNull { 
-                        it.name.equals(subject.name, ignoreCase = true)
-                    } ?: searchResults.firstOrNull {
-                        it.name.contains(subject.name, ignoreCase = true) || subject.name.contains(it.name, ignoreCase = true)
-                    } ?: searchResults.firstOrNull()
+                    val matched = if (subject.id.startsWith(com.ronbox.data.network.CinemetaClient.PREFIX)) {
+                        val candidates = availableServers.filter { it.providerId != PreferencesManager.PROVIDER_CINEMETA }
+                            .ifEmpty {
+                                com.ronbox.data.network.AvailableServersResolver.findAllServers(subject, repository, prefs)
+                                    .filter { it.providerId != PreferencesManager.PROVIDER_CINEMETA }
+                            }
+                        candidates.firstOrNull()?.subject
+                    } else {
+                        val searchResults = repository.search(subject.name)
+                        searchResults.firstOrNull { 
+                            it.name.equals(subject.name, ignoreCase = true)
+                        } ?: searchResults.firstOrNull {
+                            it.name.contains(subject.name, ignoreCase = true) || subject.name.contains(it.name, ignoreCase = true)
+                        } ?: searchResults.firstOrNull()
+                    }
 
                     if (matched != null) {
-                        val fullDetail = repository.getDetail(matched.id)
-                        if (fullDetail != null) {
-                            setupSubjectWithDetail(fullDetail)
-                            selectedSubject = fullDetail
-                            selectMovieDirect()
-                            return@launch
-                        }
+                        val fullDetail = repository.getDetail(matched.id) ?: matched
+                        setupSubjectWithDetail(fullDetail)
+                        selectedSubject = fullDetail
+                        selectMovieDirect()
+                        return@launch
                     }
                 } catch (e: Exception) {
-                    android.util.Log.e("MovieViewModel", "Failed to resolve tmdb for direct play", e)
+                    android.util.Log.e("MovieViewModel", "Failed to resolve catalog title for direct play", e)
                 } finally {
                     isPlaybackLoading = false
                 }
@@ -2173,15 +2260,13 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     resourceId = selectedResource?.resourceId
                 )
                 // Fetch history before setting playInfo to prevent race condition with ExoPlayer
-                val isPika = isPikaShow || subject.id.startsWith("pikashow_")
-                val cleanSubjectId = if (isPika) subject.id else subject.id.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_").removePrefix("mxplayer_")
-                val prefix = when {
-                    isPika -> "pikashow"
-                    isMxPlayer -> "mxplayer"
-                    isCastle -> "castle"
-                    isAniFam -> "anifam"
-                    else -> "moviebox"
-                }
+                val resolvedProv = com.ronbox.data.network.AvailableServersResolver.detectProviderId(subject.id, activeProvider)
+                val isPika = resolvedProv == PreferencesManager.PROVIDER_PIKASHOW
+                val cleanSubjectId = if (isPika) subject.id else subject.id
+                    .removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_")
+                    .removePrefix("mxplayer_").removePrefix("archive_").removePrefix("pluto_")
+                    .removePrefix("cinemeta_")
+                val prefix = resolvedProv
                 val existingProgress = repository.getHistoryById(if (isPika) cleanSubjectId else "${prefix}_$cleanSubjectId")
                     ?: repository.getHistoryById(subject.id)
                 if (existingProgress != null) {

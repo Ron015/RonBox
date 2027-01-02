@@ -103,6 +103,15 @@ class MovieRepository(
     val isMangaDex: Boolean
         get() = prefs?.isMangaDex == true
 
+    val isArchive: Boolean
+        get() = prefs?.isArchive == true
+
+    val isPluto: Boolean
+        get() = prefs?.isPluto == true
+
+    val isCinemeta: Boolean
+        get() = prefs?.isCinemeta == true
+
     private val detailCache = ConcurrentHashMap<String, MovieSubject>()
     private val aniFamDetailCache = ConcurrentHashMap<Int, AniFamAnimeDetail>()
     private val aniFamEpisodeMap = ConcurrentHashMap<String, Int>() // "subjectId_epNumber" -> episodeId
@@ -175,10 +184,9 @@ class MovieRepository(
             if (isHiAnime) return "hianime"
             if (isConsumet) return "consumet"
             if (isMangaDex) return "mangadex"
-            if (isAniList) return "anilist"
-            if (isHiAnime) return "hianime"
-            if (isConsumet) return "consumet"
-            if (isMangaDex) return "mangadex"
+            if (isArchive) return "archive"
+            if (isPluto) return "pluto"
+            if (isCinemeta) return "cinemeta"
             val iso = prefs?.localIso?.lowercase()?.ifEmpty { "in" } ?: "in"
             return "moviebox_$iso"
         }
@@ -390,6 +398,39 @@ class MovieRepository(
             } catch (_: Exception) {
                 cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
             }
+        } else if (isArchive) {
+            try {
+                val list = com.ronbox.data.network.InternetArchiveClient.getTrending(page)
+                if (list.isNotEmpty()) {
+                    memoryTrendingCache[providerKey] = list
+                    if (page == 1) saveMoviesToDisk("trending_archive", list)
+                }
+                if (list.isNotEmpty()) list else cached
+            } catch (_: Exception) {
+                cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
+            }
+        } else if (isPluto) {
+            try {
+                val list = com.ronbox.data.network.PlutoTvVodClient.getTrending()
+                if (list.isNotEmpty()) {
+                    memoryTrendingCache[providerKey] = list
+                    if (page == 1) saveMoviesToDisk("trending_pluto", list)
+                }
+                if (list.isNotEmpty()) list else cached
+            } catch (_: Exception) {
+                cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
+            }
+        } else if (isCinemeta) {
+            try {
+                val list = com.ronbox.data.network.CinemetaClient.getTrending()
+                if (list.isNotEmpty()) {
+                    memoryTrendingCache[providerKey] = list
+                    if (page == 1) saveMoviesToDisk("trending_cinemeta", list)
+                }
+                if (list.isNotEmpty()) list else cached
+            } catch (_: Exception) {
+                cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
+            }
         } else {
             try {
                 val response = retryWithBackoff { api.getTrending(page, pageSize) }
@@ -499,19 +540,27 @@ class MovieRepository(
     }
 
     suspend fun getDetailRec(subjectId: String): List<MovieSubject> = withContext(Dispatchers.IO) {
-        if (isMxPlayer || isMxPlayerSubject(subjectId)) {
+        if (isArchiveSubject(subjectId)) {
+            try {
+                com.ronbox.data.network.InternetArchiveClient.getRecommendations(subjectId)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else if (isPlutoSubject(subjectId) || isCinemetaSubject(subjectId)) {
+            emptyList()
+        } else if (isMxPlayerSubject(subjectId)) {
             try {
                 MxPlayerNetworkClient.getRecommendations(subjectId)
             } catch (_: Exception) {
                 emptyList()
             }
-        } else if (isCastle) {
+        } else if (isCastleSubject(subjectId)) {
             try {
                 CastleNetworkClient.getRecommendations(subjectId)
             } catch (e: Exception) {
                 emptyList()
             }
-        } else if (isAniFam) {
+        } else if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId)
             val cached = if (numId != null) aniFamDetailCache[numId] else null
             if (cached != null && cached.recommended.isNotEmpty()) {
@@ -546,6 +595,9 @@ class MovieRepository(
         PreferencesManager.PROVIDER_HIANIME -> com.ronbox.data.network.HiAnimeNetworkClient.getHomeSections(prefs)
         PreferencesManager.PROVIDER_CONSUMET -> com.ronbox.data.network.ConsumetNetworkClient.getHomeSections(prefs)
         PreferencesManager.PROVIDER_MANGADEX -> com.ronbox.data.network.MangaDexNetworkClient.getHomeSections()
+        PreferencesManager.PROVIDER_ARCHIVE -> com.ronbox.data.network.InternetArchiveClient.getHomeSections()
+        PreferencesManager.PROVIDER_PLUTO -> com.ronbox.data.network.PlutoTvVodClient.getHomeSections()
+        PreferencesManager.PROVIDER_CINEMETA -> com.ronbox.data.network.CinemetaClient.getHomeSections()
         PreferencesManager.PROVIDER_PIKASHOW -> when (categoryId) {
             1 -> com.ronbox.data.network.PikaShowNetworkClient.getSeriesCatalog()
                 .takeIf { it.isNotEmpty() }
@@ -624,12 +676,15 @@ class MovieRepository(
             }
         }
 
-        if (isAniList || isHiAnime || isConsumet || isMangaDex) {
+        if (isAniList || isHiAnime || isConsumet || isMangaDex || isArchive || isPluto || isCinemeta) {
             try {
                 val sections = when {
                     isAniList -> com.ronbox.data.network.AniListNetworkClient.getHomeSections()
                     isHiAnime -> com.ronbox.data.network.HiAnimeNetworkClient.getHomeSections(prefs)
                     isConsumet -> com.ronbox.data.network.ConsumetNetworkClient.getHomeSections(prefs)
+                    isArchive -> com.ronbox.data.network.InternetArchiveClient.getHomeSections()
+                    isPluto -> com.ronbox.data.network.PlutoTvVodClient.getHomeSections()
+                    isCinemeta -> com.ronbox.data.network.CinemetaClient.getHomeSections()
                     else -> com.ronbox.data.network.MangaDexNetworkClient.getHomeSections()
                 }
                 if (sections.isNotEmpty()) {
@@ -847,20 +902,39 @@ class MovieRepository(
         }
     }
 
+    private fun hasKnownOtherPrefix(subjectId: String, vararg excluded: String): Boolean {
+        val prefixes = listOf(
+            "castle_", "anifam_", "mxplayer_", "pikashow_",
+            "moviebox_", "mb_", "tmdb_",
+            "archive_", "pluto_", "cinemeta_",
+            "hianime_", "consumet_", "anilist_", "mangadex_"
+        )
+        return prefixes.any { p -> p !in excluded && subjectId.startsWith(p) }
+    }
+
+    private fun isArchiveSubject(subjectId: String): Boolean =
+        subjectId.startsWith(com.ronbox.data.network.InternetArchiveClient.PREFIX)
+
+    private fun isPlutoSubject(subjectId: String): Boolean =
+        subjectId.startsWith(com.ronbox.data.network.PlutoTvVodClient.PREFIX)
+
+    private fun isCinemetaSubject(subjectId: String): Boolean =
+        subjectId.startsWith(com.ronbox.data.network.CinemetaClient.PREFIX)
+
     private fun isPikaShowSubject(subjectId: String): Boolean {
         return subjectId.startsWith("pikashow_")
     }
 
     private fun isCastleSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("castle_") || (isCastle && !subjectId.startsWith("anifam_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+        return subjectId.startsWith("castle_") || (isCastle && !hasKnownOtherPrefix(subjectId, "castle_"))
     }
 
     private fun isAniFamSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("castle_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+        return subjectId.startsWith("anifam_") || (isAniFam && !hasKnownOtherPrefix(subjectId, "anifam_"))
     }
 
     private fun isMxPlayerSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("mxplayer_") || (isMxPlayer && !subjectId.startsWith("castle_") && !subjectId.startsWith("anifam_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+        return subjectId.startsWith("mxplayer_") || (isMxPlayer && !hasKnownOtherPrefix(subjectId, "mxplayer_"))
     }
 
     private fun parseAniFamId(subjectId: String): Int? {
@@ -869,9 +943,24 @@ class MovieRepository(
 
     suspend fun getDetail(subjectId: String): MovieSubject? = withContext(Dispatchers.IO) {
         val cached = detailCache[subjectId]
-        if (cached != null) return@withContext cached
+        if (cached != null && !isArchiveSubject(subjectId)) return@withContext cached
 
-        if (isPikaShowSubject(subjectId)) {
+        if (isArchiveSubject(subjectId)) {
+            val res = com.ronbox.data.network.InternetArchiveClient.getDetail(subjectId)
+            if (res != null) {
+                detailCache[subjectId] = res
+                detailCache[res.id] = res
+            }
+            res
+        } else if (isPlutoSubject(subjectId)) {
+            val res = com.ronbox.data.network.PlutoTvVodClient.getDetail(subjectId)
+            if (res != null) detailCache[subjectId] = res
+            res
+        } else if (isCinemetaSubject(subjectId)) {
+            val res = com.ronbox.data.network.CinemetaClient.getDetail(subjectId)
+            if (res != null) detailCache[subjectId] = res
+            res
+        } else if (isPikaShowSubject(subjectId)) {
             val res = com.ronbox.data.network.PikaShowNetworkClient.getDetail(subjectId)
             if (res != null) {
                 detailCache[subjectId] = res
@@ -983,7 +1072,13 @@ class MovieRepository(
     }
 
     suspend fun getEpisodes(subjectId: String, season: Int): List<Episode> = withContext(Dispatchers.IO) {
-        if (isPikaShowSubject(subjectId)) {
+        if (isArchiveSubject(subjectId)) {
+            com.ronbox.data.network.InternetArchiveClient.getEpisodes(subjectId)
+        } else if (isPlutoSubject(subjectId)) {
+            com.ronbox.data.network.PlutoTvVodClient.getEpisodes(subjectId, season)
+        } else if (isCinemetaSubject(subjectId)) {
+            com.ronbox.data.network.CinemetaClient.getEpisodes(subjectId, season)
+        } else if (isPikaShowSubject(subjectId)) {
             com.ronbox.data.network.PikaShowNetworkClient.getEpisodes(subjectId, season)
         } else if (isMxPlayerSubject(subjectId)) {
             MxPlayerNetworkClient.getEpisodes(subjectId, season)
@@ -1038,7 +1133,13 @@ class MovieRepository(
         quality: String = "1080p",
         resourceId: String? = null
     ): PlayInfo = withContext(Dispatchers.IO) {
-        if (isPikaShowSubject(subjectId)) {
+        if (isArchiveSubject(subjectId)) {
+            com.ronbox.data.network.InternetArchiveClient.getPlayInfo(subjectId, season, episode)
+        } else if (isPlutoSubject(subjectId)) {
+            com.ronbox.data.network.PlutoTvVodClient.getPlayInfo(subjectId, season, episode)
+        } else if (isCinemetaSubject(subjectId)) {
+            PlayInfo()
+        } else if (isPikaShowSubject(subjectId)) {
             com.ronbox.data.network.PikaShowNetworkClient.getPlayInfo(subjectId, season, episode, resourceId)
         } else if (isMxPlayerSubject(subjectId)) {
             MxPlayerNetworkClient.getPlayInfo(subjectId, episode, season)
@@ -1288,6 +1389,15 @@ class MovieRepository(
             }
             PreferencesManager.PROVIDER_MANGADEX -> {
                 try { com.ronbox.data.network.MangaDexNetworkClient.search(cleanQuery) } catch (_: Exception) { emptyList() }
+            }
+            PreferencesManager.PROVIDER_ARCHIVE -> {
+                try { com.ronbox.data.network.InternetArchiveClient.search(cleanQuery, page) } catch (_: Exception) { emptyList() }
+            }
+            PreferencesManager.PROVIDER_PLUTO -> {
+                try { com.ronbox.data.network.PlutoTvVodClient.search(cleanQuery) } catch (_: Exception) { emptyList() }
+            }
+            PreferencesManager.PROVIDER_CINEMETA -> {
+                try { com.ronbox.data.network.CinemetaClient.search(cleanQuery) } catch (_: Exception) { emptyList() }
             }
             else -> {
                 try {

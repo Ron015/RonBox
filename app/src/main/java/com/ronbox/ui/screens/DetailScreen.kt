@@ -96,15 +96,31 @@ fun DetailScreen(viewModel: MovieViewModel) {
 
     LaunchedEffect(subject.id, subject.name, subject.isTvShow, subject.year) {
         isLoadingTrailer = true
+        val trailerSubjectId = if (subject.id.startsWith("cinemeta_")) {
+            subject.id.substringAfterLast('_')
+        } else {
+            subject.id
+        }
         trailerInfo = runCatching {
             TmdbOttService.fetchTrailer(
                 title = subject.name,
                 isTvShow = subject.isTvShow,
                 year = subject.year,
-                subjectId = subject.id
+                subjectId = trailerSubjectId
             )
         }.getOrNull()
         isLoadingTrailer = false
+    }
+
+    LaunchedEffect(subject.id, subject.name, subject.isTvShow, subject.year) {
+        viewModel.resolveAvailableServers(subject)
+    }
+
+    val isCurrentAniFam = remember(subject.id, viewModel.activeProvider) {
+        com.ronbox.data.network.AvailableServersResolver.detectProviderId(
+            subject.id,
+            viewModel.activeProvider
+        ) == com.ronbox.data.preferences.PreferencesManager.PROVIDER_ANIFAM
     }
 
     fun openActionSheet(mode: SheetActionMode, episode: Episode? = null) {
@@ -509,7 +525,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                     if (subject.cast.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = if (viewModel.isAniFam) "Characters" else "Cast",
+                            text = if (isCurrentAniFam) "Characters" else "Cast",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary,
@@ -562,7 +578,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
-                                        text = actor.role.ifEmpty { if (viewModel.isAniFam) "Character" else "Cast" },
+                                        text = actor.role.ifEmpty { if (isCurrentAniFam) "Character" else "Cast" },
                                         fontSize = 9.sp,
                                         color = TextSecondary,
                                         maxLines = 1,
@@ -597,7 +613,129 @@ fun DetailScreen(viewModel: MovieViewModel) {
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // All Available Servers Selector
+                    val serverList = viewModel.availableServers
+                    val isScanningServers = viewModel.isLoadingServers
+                    if (serverList.isNotEmpty() || isScanningServers) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp)
+                                .testTag("available_servers_section")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Dns,
+                                        contentDescription = "Available Servers",
+                                        tint = CinematicRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Servers (${serverList.size})",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
+                                    )
+                                    if (isScanningServers) {
+                                        CircularProgressIndicator(
+                                            color = AccentAmber,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Scanning…",
+                                            fontSize = 11.sp,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { viewModel.resolveAvailableServers(subject, forceRefresh = true) },
+                                    modifier = Modifier.testTag("refresh_servers_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Refresh available servers",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(
+                                    items = serverList,
+                                    key = { "${it.providerId}_${it.subject.id}" }
+                                ) { match ->
+                                    val isSelected = match.isCurrent || match.subject.id == subject.id
+                                    Surface(
+                                        onClick = { viewModel.selectServerMatch(match) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isSelected) CinematicRed.copy(alpha = 0.22f) else ObsidianCard,
+                                        border = BorderStroke(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) CinematicRed else Color.White.copy(alpha = 0.14f)
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("server_chip_${match.providerId}")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isSelected) Color(0xFF4ADE80)
+                                                        else Color(0xFF60A5FA).copy(alpha = 0.85f)
+                                                    )
+                                            )
+                                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                Text(
+                                                    text = match.providerLabel,
+                                                    color = if (isSelected) Color.White else TextPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1
+                                                )
+                                                val subText = if (isSelected) {
+                                                    "Active · ${match.qualityHint.ifBlank { "Selected" }}"
+                                                } else {
+                                                    match.qualityHint.ifBlank { "Tap to switch" }
+                                                }
+                                                Text(
+                                                    text = subText,
+                                                    color = if (isSelected) Color(0xFFBBF7D0) else TextSecondary,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     // Action buttons (4 buttons for Movies)
                     if (!subject.isTvShow && !viewModel.isLoadingEpisodes) {
@@ -741,7 +879,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                             }
                         }
                     } else {
-                        if (!viewModel.isAniFam) {
+                        if (!isCurrentAniFam) {
                             Text(
                                 text = "Seasons",
                                 fontSize = 18.sp,

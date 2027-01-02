@@ -471,10 +471,13 @@ fun MusicRootShell(
                             Triple(PreferencesManager.PROVIDER_ANILIST, "AniList", R.drawable.ic_provider_anifam),
                             Triple(PreferencesManager.PROVIDER_HIANIME, "HiAnime", R.drawable.ic_provider_anifam),
                             Triple(PreferencesManager.PROVIDER_CONSUMET, "Consumet", R.drawable.ic_provider_moviebox),
-                            Triple(PreferencesManager.PROVIDER_MANGADEX, "MangaDex", R.drawable.ic_provider_anifam),
+                            Triple(PreferencesManager.PROVIDER_MANGADEX, "Manga (Multi)", R.drawable.ic_provider_anifam),
                             Triple(PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle),
                             Triple(PreferencesManager.PROVIDER_MXPLAYER, "MX Player", R.drawable.ic_ott_mxplayer),
                             Triple(PreferencesManager.PROVIDER_PIKASHOW, "PikaShow", R.drawable.ic_ott_pikashow),
+                            Triple(PreferencesManager.PROVIDER_ARCHIVE, "Internet Archive", R.drawable.ic_provider_moviebox),
+                            Triple(PreferencesManager.PROVIDER_PLUTO, "Pluto TV", R.drawable.ic_provider_moviebox),
+                            Triple(PreferencesManager.PROVIDER_CINEMETA, "Cinemeta", R.drawable.ic_provider_moviebox),
                             Triple(PreferencesManager.PROVIDER_MUSIC, "Music", R.drawable.ic_provider_newpipe)
                         )
                         providers.forEach { prov ->
