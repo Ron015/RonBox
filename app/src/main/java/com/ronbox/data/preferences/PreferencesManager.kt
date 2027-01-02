@@ -66,7 +66,7 @@ class PreferencesManager(context: Context) {
             else -> "Movie-Series"
         }
 
-        /** All movie, series, and anime backend providers always active together in Movie-Series mode. */
+        /** All movie, series, and anime backend providers always active for browse/home lists (Internet Archive is search & server fallback only). */
         val ALL_VIDEO_PROVIDERS = listOf(
             PROVIDER_MOVIEBOX,
             PROVIDER_CASTLE,
@@ -74,7 +74,6 @@ class PreferencesManager(context: Context) {
             PROVIDER_MXPLAYER,
             PROVIDER_PIKASHOW,
             PROVIDER_PLUTO,
-            PROVIDER_ARCHIVE,
             PROVIDER_CINEMETA,
             PROVIDER_ANILIST,
             PROVIDER_HIANIME,

@@ -239,7 +239,7 @@ object TmdbOttService {
         OttPlatform(
             id = "hulu",
             name = "Hulu",
-            iconRes = 0,
+            iconRes = R.drawable.ic_ott_hulu,
             brandColor = Color(0xFF1CE783),
             bgGradientTop = Color(0xFF072318),
             watchProviderId = 15,
@@ -249,7 +249,7 @@ object TmdbOttService {
         OttPlatform(
             id = "paramount",
             name = "Paramount+",
-            iconRes = 0,
+            iconRes = R.drawable.ic_ott_paramount,
             brandColor = Color(0xFF0064FF),
             bgGradientTop = Color(0xFF061A3A),
             watchProviderId = 531,
@@ -259,7 +259,7 @@ object TmdbOttService {
         OttPlatform(
             id = "peacock",
             name = "Peacock",
-            iconRes = 0,
+            iconRes = R.drawable.ic_ott_peacock,
             brandColor = Color(0xFFF5C518),
             bgGradientTop = Color(0xFF241E05),
             watchProviderId = 386,
@@ -269,7 +269,7 @@ object TmdbOttService {
         OttPlatform(
             id = "jiocinema",
             name = "JioCinema",
-            iconRes = 0,
+            iconRes = R.drawable.ic_ott_jiocinema,
             brandColor = Color(0xFFD9008D),
             bgGradientTop = Color(0xFF29061E),
             watchProviderId = 220,
@@ -278,7 +278,7 @@ object TmdbOttService {
         OttPlatform(
             id = "lionsgate",
             name = "Lionsgate",
-            iconRes = 0,
+            iconRes = R.drawable.ic_ott_lionsgate,
             brandColor = Color(0xFF3498DB),
             bgGradientTop = Color(0xFF091B29),
             watchProviderId = 561,
@@ -287,7 +287,7 @@ object TmdbOttService {
         OttPlatform(
             id = "discoveryplus",
             name = "Discovery+",
-            iconRes = 0,
+            iconRes = R.drawable.ic_ott_discoveryplus,
             brandColor = Color(0xFF2175D9),
             bgGradientTop = Color(0xFF071A33),
             watchProviderId = 510,
@@ -296,7 +296,7 @@ object TmdbOttService {
         OttPlatform(
             id = "mubi",
             name = "MUBI",
-            iconRes = 0,
+            iconRes = R.drawable.ic_ott_mubi,
             brandColor = Color(0xFF0047FF),
             bgGradientTop = Color(0xFF050F2B),
             watchProviderId = 11,
@@ -305,18 +305,10 @@ object TmdbOttService {
         OttPlatform(
             id = "pluto_hub",
             name = "Pluto TV",
-            iconRes = 0,
+            iconRes = R.drawable.ic_ott_pluto,
             brandColor = Color(0xFFFFF200),
             bgGradientTop = Color(0xFF262304),
             badgeText = "PLUTO"
-        ),
-        OttPlatform(
-            id = "archive_hub",
-            name = "Archive",
-            iconRes = 0,
-            brandColor = Color(0xFF94A3B8),
-            bgGradientTop = Color(0xFF14181F),
-            badgeText = "IA"
         ),
         OttPlatform(
             id = "castle_hub",
@@ -336,7 +328,7 @@ object TmdbOttService {
 
     /**
      * Full merged OTT list combining MovieBox, Castle, MX Player, PikaShow, AniFam,
-     * Pluto TV, Internet Archive, and major global networks — without hiding Disney+,
+     * Pluto TV, and major global networks — without hiding Disney+,
      * Crunchyroll, Hulu, Paramount+, Peacock, JioCinema, MUBI, etc.
      */
     val allMergedPlatforms: List<OttPlatform> by lazy {

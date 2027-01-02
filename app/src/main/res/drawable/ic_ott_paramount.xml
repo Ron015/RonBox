@@ -1,0 +1,56 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Iconic Paramount+ royal blue gradient -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="54"
+                android:startY="0"
+                android:endX="54"
+                android:endY="108"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF0064FF" />
+                <item android:offset="0.65" android:color="#FF003BB3" />
+                <item android:offset="1" android:color="#FF001C5E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Mountain peak silhouette -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M18,74L48,34L54,42L60,34L90,74L75,74L59,51L54,58L49,51L33,74Z" />
+    <!-- Secondary snow ridge shadow -->
+    <path
+        android:fillColor="#55002B80"
+        android:pathData="M54,42L60,34L75,74L60,74Z" />
+    <!-- Arc of stars above mountain -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,14l1.3,3.2h3.4l-2.7,2l1,3.2l-3,-2l-3,2l1,-3.2l-2.7,-2h3.4z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M37,19l1,2.4h2.5l-2,1.5l0.7,2.4l-2.2,-1.5l-2.2,1.5l0.7,-2.4l-2,-1.5h2.5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M71,19l1,2.4h2.5l-2,1.5l0.7,2.4l-2.2,-1.5l-2.2,1.5l0.7,-2.4l-2,-1.5h2.5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,30l0.9,2.1h2.2l-1.8,1.3l0.6,2.1l-1.9,-1.3l-1.9,1.3l0.6,-2.1l-1.8,-1.3h2.2z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M84,30l0.9,2.1h2.2l-1.8,1.3l0.6,2.1l-1.9,-1.3l-1.9,1.3l0.6,-2.1l-1.8,-1.3h2.2z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M18,45l0.8,1.8h1.9l-1.5,1.1l0.5,1.8l-1.7,-1.1l-1.7,1.1l0.5,-1.8l-1.5,-1.1h1.9z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M90,45l0.8,1.8h1.9l-1.5,1.1l0.5,1.8l-1.7,-1.1l-1.7,1.1l0.5,-1.8l-1.5,-1.1h1.9z" />
+    <!-- Plus mark -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M50,82h8v3h-8zM52.5,79.5h3v8h-3z" />
+</vector>

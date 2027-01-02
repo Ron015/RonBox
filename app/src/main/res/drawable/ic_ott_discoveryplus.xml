@@ -1,0 +1,45 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Deep Discovery blue gradient -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF1E88E5" />
+                <item android:offset="0.55" android:color="#FF0D47A1" />
+                <item android:offset="1" android:color="#FF041A3D" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Glowing Discovery globe sphere -->
+    <path android:pathData="M26,48m-15,0a15,15 0,1 1,30 0a15,15 0,1 1,-30 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="14"
+                android:startY="36"
+                android:endX="38"
+                android:endY="60"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF7DD3FC" />
+                <item android:offset="0.6" android:color="#FF0284C7" />
+                <item android:offset="1" android:color="#FF0B2547" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Bold white 'd' -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M56,28h9v44h-8.5v-4.2c-2,3.1 -5.4,4.9 -9.8,4.9c-8.2,0 -14.2,-6.5 -14.2,-16.2s6,-16.3 14.2,-16.3c4.2,0 7.4,1.6 9.3,4.4V28zM56,56.5c0,-5.3 -3.1,-8.9 -7.6,-8.9c-4.5,0 -7.6,3.6 -7.6,8.9c0,5.3 3.1,8.8 7.6,8.8c4.5,0 7.6,-3.5 7.6,-8.8z" />
+    <!-- Bold white '+' -->
+    <path
+        android:fillColor="#FF7DD3FC"
+        android:pathData="M73,47h22v7.5h-22zM80.25,39.75h7.5v22h-7.5z" />
+</vector>

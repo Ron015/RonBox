@@ -144,10 +144,6 @@ fun OttHubScreen(
                     val sections = com.ronbox.data.network.PlutoTvVodClient.getHomeSections()
                     populateFromSections(sections)
                 }
-                platform.id == "archive_hub" -> {
-                    val sections = com.ronbox.data.network.InternetArchiveClient.getHomeSections()
-                    populateFromSections(sections)
-                }
                 platform.id == "anifam_hub" -> {
                     val sections = viewModel.repository.fetchSectionsForProvider(
                         com.ronbox.data.preferences.PreferencesManager.PROVIDER_ANIFAM, 0, 1, 50
@@ -239,7 +235,6 @@ fun OttHubScreen(
                     mxResults.ifEmpty { TmdbOttService.searchPlatform(platform, q) }
                 }
                 platform.id == "pluto_hub" -> com.ronbox.data.network.PlutoTvVodClient.search(q)
-                platform.id == "archive_hub" -> com.ronbox.data.network.InternetArchiveClient.search(q)
                 platform.id == "anifam_hub" -> viewModel.repository.searchSingleProvider(
                     com.ronbox.data.preferences.PreferencesManager.PROVIDER_ANIFAM, q, 1
                 )

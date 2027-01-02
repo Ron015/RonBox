@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Iconic MUBI arthouse cobalt blue -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF004CFF" />
+                <item android:offset="1" android:color="#FF001A70" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Iconic MUBI 7-dot mark -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M29,34m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M51,34m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M29,55m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M51,55m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M73,55m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M29,76m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M51,76m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+</vector>

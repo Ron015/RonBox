@@ -401,16 +401,8 @@ class MovieRepository(
                 cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
             }
         } else if (isArchive) {
-            try {
-                val list = com.ronbox.data.network.InternetArchiveClient.getTrending(page)
-                if (list.isNotEmpty()) {
-                    memoryTrendingCache[providerKey] = list
-                    if (page == 1) saveMoviesToDisk("trending_archive", list)
-                }
-                if (list.isNotEmpty()) list else cached
-            } catch (_: Exception) {
-                cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
-            }
+            // Internet Archive is strictly for server fallback & search results, not trending lists
+            emptyList()
         } else if (isPluto) {
             try {
                 val list = com.ronbox.data.network.PlutoTvVodClient.getTrending()
@@ -597,7 +589,7 @@ class MovieRepository(
         PreferencesManager.PROVIDER_HIANIME -> com.ronbox.data.network.HiAnimeNetworkClient.getHomeSections(prefs)
         PreferencesManager.PROVIDER_CONSUMET -> com.ronbox.data.network.ConsumetNetworkClient.getHomeSections(prefs)
         PreferencesManager.PROVIDER_MANGADEX -> com.ronbox.data.network.MangaDexNetworkClient.getHomeSections()
-        PreferencesManager.PROVIDER_ARCHIVE -> com.ronbox.data.network.InternetArchiveClient.getHomeSections()
+        PreferencesManager.PROVIDER_ARCHIVE -> emptyList()
         PreferencesManager.PROVIDER_PLUTO -> com.ronbox.data.network.PlutoTvVodClient.getHomeSections()
         PreferencesManager.PROVIDER_CINEMETA -> com.ronbox.data.network.CinemetaClient.getHomeSections()
         PreferencesManager.PROVIDER_PIKASHOW -> when (categoryId) {
@@ -712,13 +704,12 @@ class MovieRepository(
             }
         }
 
-        if (isAniList || isHiAnime || isConsumet || isMangaDex || isArchive || isPluto || isCinemeta) {
+        if (isAniList || isHiAnime || isConsumet || isMangaDex || isPluto || isCinemeta) {
             try {
                 val sections = when {
                     isAniList -> com.ronbox.data.network.AniListNetworkClient.getHomeSections()
                     isHiAnime -> com.ronbox.data.network.HiAnimeNetworkClient.getHomeSections(prefs)
                     isConsumet -> com.ronbox.data.network.ConsumetNetworkClient.getHomeSections(prefs)
-                    isArchive -> com.ronbox.data.network.InternetArchiveClient.getHomeSections()
                     isPluto -> com.ronbox.data.network.PlutoTvVodClient.getHomeSections()
                     isCinemeta -> com.ronbox.data.network.CinemetaClient.getHomeSections()
                     else -> com.ronbox.data.network.MangaDexNetworkClient.getHomeSections()
@@ -1364,7 +1355,8 @@ class MovieRepository(
         val providers = when (prefs?.appUiMode) {
             PreferencesManager.MODE_MUSIC -> listOf(PreferencesManager.PROVIDER_MUSIC)
             PreferencesManager.MODE_MANGAS -> listOf(PreferencesManager.PROVIDER_MANGADEX)
-            else -> PreferencesManager.ALL_VIDEO_PROVIDERS
+            // Include Internet Archive exclusively for search results (and server fallback)
+            else -> PreferencesManager.ALL_VIDEO_PROVIDERS + PreferencesManager.PROVIDER_ARCHIVE
         }
 
         if (providers.size == 1) {

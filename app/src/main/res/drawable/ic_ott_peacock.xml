@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Deep cinematic black background -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF1E1E24" />
+                <item android:offset="1" android:color="#FF070709" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Iconic 6 colorful Peacock feather dots -->
+    <path android:fillColor="#FFF5C518" android:pathData="M62,25m-8.5,0a8.5,8.5 0,1 1,17 0a8.5,8.5 0,1 1,-17 0" />
+    <path android:fillColor="#FFFF7A00" android:pathData="M78,39m-8.5,0a8.5,8.5 0,1 1,17 0a8.5,8.5 0,1 1,-17 0" />
+    <path android:fillColor="#FFFF2E63" android:pathData="M80,58m-8.5,0a8.5,8.5 0,1 1,17 0a8.5,8.5 0,1 1,-17 0" />
+    <path android:fillColor="#FF7C3AED" android:pathData="M70,75m-8.5,0a8.5,8.5 0,1 1,17 0a8.5,8.5 0,1 1,-17 0" />
+    <path android:fillColor="#FF0088FF" android:pathData="M51,82m-8.5,0a8.5,8.5 0,1 1,17 0a8.5,8.5 0,1 1,-17 0" />
+    <path android:fillColor="#FF10B981" android:pathData="M33,74m-8.5,0a8.5,8.5 0,1 1,17 0a8.5,8.5 0,1 1,-17 0" />
+    <!-- Crisp white Peacock 'P' emblem -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,25h12c7.2,0 12,4.4 12,11.2c0,6.8 -4.8,11.3 -12,11.3h-5.2v12.5H24V25zM30.8,41.6h4.8c3.6,0 5.6,-1.9 5.6,-5.4c0,-3.4 -2,-5.3 -5.6,-5.3h-4.8V41.6z" />
+</vector>
