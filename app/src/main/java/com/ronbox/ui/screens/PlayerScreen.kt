@@ -271,6 +271,84 @@ object VideoCacheManager {
             }
         return if (stableParams.isEmpty()) base else "$base?${stableParams.joinToString("&")}"
     }
+
+    /** Returns true for adaptive manifest playlists that should always be fetched fresh. */
+    fun isManifestUri(uri: android.net.Uri): Boolean {
+        val raw = uri.toString().lowercase()
+        val path = uri.path?.lowercase().orEmpty()
+        return path.endsWith(".m3u8") ||
+            path.endsWith(".mpd") ||
+            raw.contains(".m3u8?") ||
+            raw.contains(".mpd?") ||
+            raw.contains("index_preview")
+    }
+
+    /**
+     * Pre-warms the opening chunk of a stream into the 300MB LRU SimpleCache on IO so
+     * switching servers mid-playback starts almost instantaneously.
+     */
+    suspend fun prewarmStreamChunk(
+        context: android.content.Context,
+        streamUrl: String,
+        cookie: String,
+        isCastle: Boolean,
+        isAniFam: Boolean,
+        lengthBytes: Long = 512L * 1024L
+    ) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (streamUrl.isBlank()) return@withContext
+        val uri = android.net.Uri.parse(streamUrl)
+        // Skip playlist manifests (fetched fresh); warm progressive MP4/media chunks directly.
+        if (isManifestUri(uri)) return@withContext
+        try {
+            val defaultUa = when {
+                isCastle || streamUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
+                isAniFam -> "okhttp/4.12.0"
+                else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
+            }
+            val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                .setUserAgent(defaultUa)
+                .setConnectTimeoutMs(6000)
+                .setReadTimeoutMs(6000)
+                .setAllowCrossProtocolRedirects(true)
+            val headers = mutableMapOf<String, String>()
+            if (isAniFam || streamUrl.contains("dramahot.top") || streamUrl.contains("zokoanime")) {
+                headers["Referer"] = "https://zokoanime.video/"
+                headers["Origin"] = "https://zokoanime.video"
+            }
+            if (cookie.isNotEmpty()) {
+                if (cookie.contains("=") && (cookie.contains("Referer=") || cookie.contains("Origin=") || cookie.contains("User-Agent="))) {
+                    cookie.split(";").forEach { pair ->
+                        val parts = pair.split("=", limit = 2)
+                        if (parts.size == 2) headers[parts[0].trim()] = parts[1].trim()
+                    }
+                    headers.remove("User-Agent")?.let { httpFactory.setUserAgent(it) }
+                } else {
+                    headers["Cookie"] = cookie
+                }
+            }
+            if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
+            val cacheFactory = androidx.media3.datasource.cache.CacheDataSource.Factory()
+                .setCache(getCache(context))
+                .setUpstreamDataSourceFactory(httpFactory)
+                .setCacheKeyFactory { getCacheKey(it.uri) }
+                .setFlags(
+                    androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
+                        androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_FOR_UNSET_LENGTH_REQUESTS
+                )
+            val spec = androidx.media3.datasource.DataSpec.Builder()
+                .setUri(uri)
+                .setPosition(0L)
+                .setLength(lengthBytes)
+                .build()
+            androidx.media3.datasource.cache.CacheWriter(
+                cacheFactory.createDataSource(),
+                spec,
+                null,
+                null
+            ).cache()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+        } catch (_: Throwable) {}
+    }
 }
 
 
@@ -454,9 +532,19 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
-    val effectiveDetectors = remember(subject.resourceDetectors, subject.dubs, viewModel.selectedSubject?.resourceDetectors) {
+    val effectiveDetectors = remember(
+        subject.resourceDetectors,
+        subject.dubs,
+        viewModel.selectedSubject?.resourceDetectors,
+        viewModel.selectedSubject?.dubs,
+        viewModel.selectedResource,
+        viewModel.playInfo?.subTitleList
+    ) {
         val list = mutableListOf<com.ronbox.data.model.ResourceDetector>()
         list.addAll(viewModel.selectedSubject?.resourceDetectors ?: emptyList())
+        if (list.isEmpty() && !viewModel.selectedSubject?.dubs.isNullOrEmpty()) {
+            list.addAll(viewModel.selectedSubject!!.dubs.map { com.ronbox.data.model.ResourceDetector(it, it) })
+        }
         if (list.isEmpty()) list.addAll(subject.resourceDetectors)
         if (list.isEmpty() && subject.dubs.isNotEmpty()) {
             list.addAll(subject.dubs.map { com.ronbox.data.model.ResourceDetector(it, it) })
@@ -630,14 +718,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setAllocator(allocator)
             .setBufferDurationsMs(
-                10000,   // minBufferMs (10s minimum buffer)
-                30000,   // maxBufferMs (30s max buffer)
+                15000,   // minBufferMs (15s minimum buffer for smooth server switches)
+                45000,   // maxBufferMs (45s max buffer)
                 500,     // bufferForPlaybackMs (fast 0.5s start)
-                2500     // bufferForPlaybackAfterRebufferMs (2.5s smooth recovery)
+                2000     // bufferForPlaybackAfterRebufferMs (2s smooth recovery)
             )
             .setTargetBufferBytes(targetBufferBytes) // Hard cap so 1080p streams never OOM
             .setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(10000, false) // Keep 10s of video only (no retained keyframes)
+            .setBackBuffer(15000, false) // Keep 15s back buffer for instant seek/recovery
             .build()
 
         ExoPlayer.Builder(context)
@@ -812,23 +900,61 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 httpDataSourceFactory.setDefaultRequestProperties(requestHeaders)
             }
 
-            // Use direct HTTP for adaptive HLS/DASH manifests so signed/variant playlists are never
-            // stuck on stale cache keys; keep LRU disk cache for progressive MP4 streams only.
-            val isAdaptiveStream = streamUrl.contains(".m3u8", ignoreCase = true) ||
-                streamUrl.contains(".mpd", ignoreCase = true) ||
-                streamUrl.contains("index_preview", ignoreCase = true)
+            // Segment-aware caching: always fetch adaptive manifests (.m3u8/.mpd) fresh so signed
+            // playlists never go stale, while caching video/audio segments (.ts/.m4s/.mp4/etc.)
+            // in the 300MB LRU SimpleCache for smooth playback & instant server switching.
+            val cachedSegmentDataSourceFactory = androidx.media3.datasource.cache.CacheDataSource.Factory()
+                .setCache(VideoCacheManager.getCache(context))
+                .setUpstreamDataSourceFactory(httpDataSourceFactory)
+                .setCacheKeyFactory { VideoCacheManager.getCacheKey(it.uri) }
+                .setFlags(
+                    androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
+                        androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_FOR_UNSET_LENGTH_REQUESTS
+                )
 
-            val baseDataSourceFactory: androidx.media3.datasource.DataSource.Factory = if (isAdaptiveStream) {
-                httpDataSourceFactory
-            } else {
-                androidx.media3.datasource.cache.CacheDataSource.Factory()
-                    .setCache(VideoCacheManager.getCache(context))
-                    .setUpstreamDataSourceFactory(httpDataSourceFactory)
-                    .setCacheKeyFactory { VideoCacheManager.getCacheKey(it.uri) }
-                    .setFlags(
-                        androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
-                            androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_FOR_UNSET_LENGTH_REQUESTS
-                    )
+            val baseDataSourceFactory = androidx.media3.datasource.DataSource.Factory {
+                var listener: androidx.media3.datasource.TransferListener? = null
+                val directSource by lazy {
+                    httpDataSourceFactory.createDataSource().also { ds ->
+                        listener?.let { ds.addTransferListener(it) }
+                    }
+                }
+                val cachedSource by lazy {
+                    cachedSegmentDataSourceFactory.createDataSource().also { ds ->
+                        listener?.let { ds.addTransferListener(it) }
+                    }
+                }
+                object : androidx.media3.datasource.DataSource {
+                    private var active: androidx.media3.datasource.DataSource? = null
+
+                    override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+                        listener = transferListener
+                    }
+
+                    override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+                        val chosen = if (VideoCacheManager.isManifestUri(dataSpec.uri)) {
+                            directSource
+                        } else {
+                            cachedSource
+                        }
+                        active = chosen
+                        return chosen.open(dataSpec)
+                    }
+
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        return active?.read(buffer, offset, length) ?: androidx.media3.common.C.RESULT_END_OF_INPUT
+                    }
+
+                    override fun getUri(): android.net.Uri? = active?.uri
+
+                    override fun getResponseHeaders(): Map<String, List<String>> =
+                        active?.responseHeaders ?: emptyMap()
+
+                    override fun close() {
+                        active?.close()
+                        active = null
+                    }
+                }
             }
 
             // Option B (RAM DataSource): Intercepts Castle preview .m3u8 requests in RAM without
@@ -3508,13 +3634,35 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     .fillMaxWidth()
                                     .padding(bottom = 14.dp)
                             ) {
-                                Text(
-                                    text = "Servers",
-                                    color = TextPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.padding(bottom = 8.dp)
-                                )
+                                ) {
+                                    Text(
+                                        text = "Servers",
+                                        color = TextPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (viewModel.isSwitchingServer) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                color = CinematicRed,
+                                                strokeWidth = 1.6.dp
+                                            )
+                                            Text(
+                                                text = "Syncing server...",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -3546,13 +3694,30 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                                         viewModel.selectInbuiltServer(
                                                             ep,
                                                             refreshQualities = true,
-                                                            resumePositionMs = pos
+                                                            resumePositionMs = pos,
+                                                            currentPositionProvider = { exoPlayer.currentPosition.coerceAtLeast(0L) },
+                                                            prewarmStream = { stream ->
+                                                                VideoCacheManager.prewarmStreamChunk(
+                                                                    context = context,
+                                                                    streamUrl = stream.url,
+                                                                    cookie = stream.cookie,
+                                                                    isCastle = viewModel.isCastle,
+                                                                    isAniFam = viewModel.isAniFam
+                                                                )
+                                                            },
+                                                            onStreamSwitched = { _, qCount, subCount, langCount ->
+                                                                val parts = buildList {
+                                                                    add("$qCount ${if (qCount == 1) "quality" else "qualities"}")
+                                                                    add("$subCount ${if (subCount == 1) "sub" else "subs"}")
+                                                                    if (langCount > 0) add("$langCount ${if (langCount == 1) "lang" else "langs"}")
+                                                                }
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    "${ep.displayName} · ${parts.joinToString(" · ")}",
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            }
                                                         )
-                                                        Toast.makeText(
-                                                            context,
-                                                            "Switched to ${ep.displayName} · Refreshing qualities",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
                                                     }
                                                 }
                                                 .testTag("player_server_chip_${ep.displayName.lowercase().replace(" ", "_")}")
@@ -3637,6 +3802,27 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                 }
                             }
 
+                            // Live Quality pill (updates in real time when switching servers)
+                            if (playInfo.streamList.isNotEmpty() && !subject.id.startsWith("pikashow_")) {
+                                val activeQualityLabel = selectedStream?.quality
+                                    ?: playInfo.streamList.firstOrNull()?.quality
+                                    ?: "Auto"
+                                val countSuffix = if (playInfo.streamList.size > 1) " (${playInfo.streamList.size})" else ""
+                                Button(
+                                    onClick = { activeSheet = "quality" },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF222227)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("player_live_quality_button")
+                                ) {
+                                    Text(
+                                        text = "$activeQualityLabel$countSuffix ▾",
+                                        color = if (viewModel.isSwitchingServer) TextSecondary else Color.White,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+
                             // Audio/Language track button when PikaShow server provides multiple languages
                             if (subject.id.startsWith("pikashow_") && playInfo.streamList.size > 1) {
                                 val activeAudioLabel = (selectedStream?.quality ?: playInfo.streamList.firstOrNull()?.quality ?: "Audio")
@@ -3652,6 +3838,30 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         text = "$activeAudioLabel ▾",
                                         color = Color.White,
                                         fontSize = 13.sp
+                                    )
+                                }
+                            }
+
+                            // Live Subtitles pill (updates in real time when switching servers)
+                            if (playInfo.subTitleList.isNotEmpty()) {
+                                val activeSubLabel = viewModel.selectedSubtitle?.language
+                                    ?.substringBefore(" (")
+                                    ?.trim()
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: "Off"
+                                val subCountSuffix = " (${playInfo.subTitleList.size})"
+                                Button(
+                                    onClick = { activeSheet = "subtitle" },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF222227)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("player_live_subtitle_button")
+                                ) {
+                                    Text(
+                                        text = "CC: $activeSubLabel$subCountSuffix ▾",
+                                        color = if (viewModel.isSwitchingServer) TextSecondary else Color.White,
+                                        fontSize = 13.sp,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -4465,10 +4675,26 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             title = "Select Download Quality",
             subtitle = downloadTitle,
             qualities = playerDownloadQualities,
-            isLoading = false,
+            isLoading = viewModel.isSwitchingServer,
             errorMessage = "No downloadable qualities available",
             servers = viewModel.availableServers.filterNot { it.isReachable == false },
-            onSelectServer = { viewModel.selectInbuiltServer(it) },
+            onSelectServer = { ep ->
+                viewModel.selectInbuiltServer(
+                    ep,
+                    refreshQualities = true,
+                    resumePositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                    currentPositionProvider = { exoPlayer.currentPosition.coerceAtLeast(0L) },
+                    prewarmStream = { stream ->
+                        VideoCacheManager.prewarmStreamChunk(
+                            context = context,
+                            streamUrl = stream.url,
+                            cookie = stream.cookie,
+                            isCastle = viewModel.isCastle,
+                            isAniFam = viewModel.isAniFam
+                        )
+                    }
+                )
+            },
             onSelectQuality = { selectedItem ->
                 showPlayerDownloadQualitySheet = false
                 val dlUrl = selectedItem.url.takeIf {

@@ -365,7 +365,25 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var isLoadingServers by mutableStateOf(false)
         private set
+    var isSwitchingServer by mutableStateOf(false)
+        private set
     private var serverSearchJob: kotlinx.coroutines.Job? = null
+    private var serverSwitchJob: kotlinx.coroutines.Job? = null
+    private data class CachedServerBundle(
+        val playInfo: PlayInfo,
+        val detail: MovieSubject?,
+        val seasonsList: List<Int>,
+        val episodesList: List<Episode>,
+        val cachedAtMs: Long
+    )
+    private data class AppliedServerBundle(
+        val stream: StreamItem,
+        val qualityCount: Int,
+        val subtitleCount: Int,
+        val languageCount: Int
+    )
+    private val serverBundleCache = java.util.concurrent.ConcurrentHashMap<String, CachedServerBundle>()
+    private val serverBundleCacheTtlMs = 5L * 60L * 1000L
     val isAniFam: Boolean
         get() = activeProvider == PreferencesManager.PROVIDER_ANIFAM
 
@@ -809,6 +827,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearAllAppCaches(context: android.content.Context) {
+        serverBundleCache.clear()
         repository.clearCaches()
         homeViewModel.clearAllFeeds()
         try {
@@ -1793,19 +1812,403 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun buildServerPlayInfoKey(
+        subjectId: String,
+        season: Int,
+        episode: Int,
+        resourceId: String?,
+        serverUrl: String
+    ): String {
+        val cleanHost = serverUrl.trim().trimEnd('/').lowercase()
+        return "$subjectId|S${season}E${episode}|${resourceId.orEmpty()}|$cleanHost"
+    }
+
+    private fun getFreshCachedServerBundle(key: String): CachedServerBundle? {
+        val entry = serverBundleCache[key] ?: return null
+        if (System.currentTimeMillis() - entry.cachedAtMs > serverBundleCacheTtlMs) {
+            serverBundleCache.remove(key)
+            return null
+        }
+        return entry.takeIf { it.playInfo.streamList.isNotEmpty() }
+    }
+
+    private fun cacheBundleForActiveServer(
+        subjectId: String,
+        season: Int,
+        episode: Int,
+        resourceId: String?,
+        info: PlayInfo,
+        detail: MovieSubject? = selectedSubject,
+        seasons: List<Int> = seasonsList,
+        episodes: List<Episode> = episodesList
+    ) {
+        if (info.streamList.isEmpty()) return
+        val activeUrl = availableServers.firstOrNull { it.isActive }?.serverUrl ?: return
+        val key = buildServerPlayInfoKey(subjectId, season, episode, resourceId, activeUrl)
+        serverBundleCache[key] = CachedServerBundle(
+            playInfo = info,
+            detail = detail,
+            seasonsList = seasons,
+            episodesList = episodes,
+            cachedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    private fun normalizeSubtitleKey(language: String): String =
+        language.substringBefore(" (").trim().lowercase()
+
+    private fun extractFilteredSeasons(detail: MovieSubject): List<Int> {
+        if (!detail.isTvShow) return emptyList()
+        val rawSeasons = if (detail.id.startsWith("mxplayer_") || isMxPlayer) {
+            detail.seasonList.map { it.season }.distinct().sorted()
+        } else {
+            detail.seasonList.filter { it.episodeList.isNotEmpty() }.map { it.season }.sorted()
+        }
+        return if (maxSeasonLimitConstraint != null) {
+            rawSeasons.filter { it <= maxSeasonLimitConstraint!! }
+        } else rawSeasons
+    }
+
+    private fun applyFreshDetailPreservingSelection(subject: MovieSubject, freshDetail: MovieSubject): MovieSubject {
+        val merged = freshDetail.copy(
+            id = subject.id,
+            name = freshDetail.name.ifBlank { subject.name },
+            poster = freshDetail.poster.ifBlank { subject.poster },
+            backdrop = freshDetail.backdrop ?: subject.backdrop,
+            description = freshDetail.description.ifBlank { subject.description },
+            rating = freshDetail.rating ?: subject.rating,
+            year = freshDetail.year ?: subject.year,
+            genres = freshDetail.genres.ifEmpty { subject.genres },
+            cast = freshDetail.cast.ifEmpty { subject.cast },
+            resourceDetectors = freshDetail.resourceDetectors.ifEmpty { subject.resourceDetectors },
+            dubs = freshDetail.dubs.ifEmpty { subject.dubs },
+            seasonList = freshDetail.seasonList.ifEmpty { subject.seasonList }
+        )
+        originalSubjectDetail = merged
+        selectedSubject = merged
+
+        // Preserve user's preferred audio/dub language when the new server still provides it
+        val previousLangName = selectedResource?.name?.trim()
+        val availableDetectors = merged.resourceDetectors.ifEmpty {
+            merged.dubs.map { com.ronbox.data.model.ResourceDetector(it, it) }
+        }
+        selectedResource = when {
+            !previousLangName.isNullOrBlank() ->
+                availableDetectors.find { it.name.equals(previousLangName, ignoreCase = true) }
+                    ?: availableDetectors.find {
+                        it.name.contains(previousLangName, ignoreCase = true) ||
+                            previousLangName.contains(it.name, ignoreCase = true)
+                    }
+                    ?: availableDetectors.firstOrNull()
+            else -> {
+                val titleMatch = Regex("\\[(.*?)\\]|\\((.*?)\\)").find(merged.name)
+                val extractedLang = titleMatch?.groupValues?.find { v -> v.isNotEmpty() && v != titleMatch.value } ?: ""
+                availableDetectors.find { extractedLang.isNotEmpty() && it.name.contains(extractedLang, ignoreCase = true) }
+                    ?: availableDetectors.firstOrNull()
+            }
+        }
+        return merged
+    }
+
+    private fun applyResolvedServerBundle(
+        subject: MovieSubject,
+        bundle: CachedServerBundle,
+        targetPositionMs: Long,
+        onApplied: ((StreamItem) -> Unit)? = null
+    ): AppliedServerBundle? {
+        val effectiveSubject = if (bundle.detail != null) {
+            applyFreshDetailPreservingSelection(subject, bundle.detail)
+        } else {
+            selectedSubject ?: subject
+        }
+
+        if (bundle.seasonsList.isNotEmpty()) {
+            seasonsList = bundle.seasonsList
+            if (!seasonsList.contains(selectedSeason)) {
+                selectedSeason = seasonsList.first()
+            }
+        }
+        if (bundle.episodesList.isNotEmpty()) {
+            episodesList = bundle.episodesList
+            val prevEp = currentEpisode
+            if (prevEp != null) {
+                bundle.episodesList.find {
+                    it.seasonNumber == prevEp.seasonNumber && it.episodeNumber == prevEp.episodeNumber
+                }?.let { currentEpisode = it }
+            }
+        }
+
+        applyMxPlayerAudioTracks(effectiveSubject)
+
+        val resolvedPlayInfo = bundle.playInfo
+        val newStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
+            ?: resolvedPlayInfo.streamList.firstOrNull()
+            ?: return null
+
+        // Preserve user's preferred subtitle language if the new server provides it
+        val previousSub = selectedSubtitle
+        val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
+        selectedSubtitle = when {
+            previousSub != null -> {
+                val prevKey = normalizeSubtitleKey(previousSub.language)
+                resolvedPlayInfo.subTitleList.find { normalizeSubtitleKey(it.language) == prevKey }
+                    ?: resolvedPlayInfo.subTitleList.find {
+                        val key = normalizeSubtitleKey(it.language)
+                        key.contains(prevKey) || prevKey.contains(key)
+                    }
+                    ?: if (!autoEnableSubtitles || isDubSelected) null
+                    else resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) }
+                        ?: resolvedPlayInfo.subTitleList.firstOrNull()
+            }
+            isDubSelected || !autoEnableSubtitles -> null
+            else -> resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) }
+                ?: resolvedPlayInfo.subTitleList.firstOrNull()
+        }
+
+        val previousUrl = selectedStream?.url
+        playbackProgressMs = targetPositionMs.coerceAtLeast(0L)
+        // Update playInfo & selectedStream atomically so qualities, subtitles, audio languages & episodes refresh live
+        playInfo = resolvedPlayInfo
+        selectedStream = newStream
+        isPlaying = true
+        streamRefreshError = null
+        if (newStream.url != previousUrl) {
+            onApplied?.invoke(newStream)
+        }
+
+        val langCount = effectiveSubject.resourceDetectors.ifEmpty {
+            effectiveSubject.dubs.map { com.ronbox.data.model.ResourceDetector(it, it) }
+        }.distinctBy { it.name.lowercase() }.size.coerceAtLeast(
+            if (effectiveSubject.id.startsWith("pikashow_")) {
+                resolvedPlayInfo.streamList.map { it.quality.substringBefore(" • ").trim() }.distinct().size
+            } else 0
+        )
+
+        return AppliedServerBundle(
+            stream = newStream,
+            qualityCount = resolvedPlayInfo.streamList.size,
+            subtitleCount = resolvedPlayInfo.subTitleList.size,
+            languageCount = langCount
+        )
+    }
+
     fun selectInbuiltServer(
         endpoint: com.ronbox.data.network.InbuiltServerEndpoint,
         refreshQualities: Boolean = true,
-        resumePositionMs: Long = playbackProgressMs
+        resumePositionMs: Long = playbackProgressMs,
+        currentPositionProvider: (() -> Long)? = null,
+        prewarmStream: (suspend (StreamItem) -> Unit)? = null,
+        onStreamSwitched: ((StreamItem, Int, Int, Int) -> Unit)? = null
     ) {
+        val subject = selectedSubject
+        val episode = currentEpisode
+        val currentSeason = if (episode != null && subject?.isTvShow == true) episode.seasonNumber else 0
+        val currentEpNum = if (episode != null && subject?.isTvShow == true) episode.episodeNumber else 0
+        val currentResId = selectedResource?.resourceId
+        val existingPlayInfo = playInfo
+
+        // Cache the outgoing server's full bundle (streams, subs, languages, seasons, episodes) for instant switch-back
+        if (subject != null && existingPlayInfo != null && existingPlayInfo.streamList.isNotEmpty()) {
+            cacheBundleForActiveServer(
+                subjectId = subject.id,
+                season = currentSeason,
+                episode = currentEpNum,
+                resourceId = currentResId,
+                info = existingPlayInfo,
+                detail = originalSubjectDetail ?: subject,
+                seasons = seasonsList,
+                episodes = episodesList
+            )
+        }
+
+        // Pin new host & update active pill while preserving stable server names (Server 1, Server 2, ...)
         com.ronbox.data.network.AvailableServersResolver.pinInbuiltServer(endpoint)
         availableServers = availableServers
             .filterNot { it.isReachable == false }
             .ifEmpty { availableServers.take(1) }
             .map { it.copy(isActive = it.serverUrl.equals(endpoint.serverUrl, ignoreCase = true)) }
-        if (refreshQualities && playInfo != null && selectedSubject != null) {
-            retryCurrentStream(resumePositionMs)
+
+        if (!refreshQualities || subject == null) return
+
+        val cacheKey = buildServerPlayInfoKey(subject.id, currentSeason, currentEpNum, currentResId, endpoint.serverUrl)
+        serverSwitchJob?.cancel()
+
+        // If on DetailScreen (player not open yet), refresh detail (languages/seasons/episodes) AND warm stream cache
+        if (existingPlayInfo == null) {
+            isSwitchingServer = true
+            serverSwitchJob = viewModelScope.launch {
+                try {
+                    val cached = getFreshCachedServerBundle(cacheKey)
+                    if (cached != null) {
+                        if (selectedSubject?.id == subject.id) {
+                            cached.detail?.let { applyFreshDetailPreservingSelection(subject, it) }
+                            if (cached.seasonsList.isNotEmpty()) seasonsList = cached.seasonsList
+                            if (cached.episodesList.isNotEmpty()) episodesList = cached.episodesList
+                        }
+                        return@launch
+                    }
+                    val targetId = resolvePlayableSubjectId(subject)
+                    val (freshDetail, warmedPlayInfo) = kotlinx.coroutines.coroutineScope {
+                        val detailDef = async {
+                            try { repository.getDetail(targetId, forceRefresh = true) } catch (_: Exception) { null }
+                        }
+                        val playDef = async {
+                            try {
+                                repository.getPlayInfo(targetId, currentSeason, currentEpNum, resourceId = currentResId)
+                            } catch (_: Exception) { null }
+                        }
+                        detailDef.await() to playDef.await()
+                    }
+                    if (selectedSubject?.id != subject.id) return@launch
+
+                    val updatedSeasons = freshDetail?.let { extractFilteredSeasons(it) } ?: seasonsList
+                    val seasonToLoad = when {
+                        updatedSeasons.contains(selectedSeason) -> selectedSeason
+                        updatedSeasons.isNotEmpty() -> updatedSeasons.first()
+                        else -> selectedSeason
+                    }
+                    val freshEpisodes = if (subject.isTvShow && freshDetail != null) {
+                        try {
+                            repository.getEpisodes(targetId, seasonToLoad)
+                        } catch (_: Exception) { episodesList }
+                    } else episodesList
+
+                    if (freshDetail != null) {
+                        applyFreshDetailPreservingSelection(subject, freshDetail)
+                        if (updatedSeasons.isNotEmpty()) {
+                            seasonsList = updatedSeasons
+                            selectedSeason = seasonToLoad
+                        }
+                        if (freshEpisodes.isNotEmpty()) {
+                            episodesList = freshEpisodes
+                        }
+                    }
+                    if (warmedPlayInfo != null && warmedPlayInfo.streamList.isNotEmpty()) {
+                        serverBundleCache[cacheKey] = CachedServerBundle(
+                            playInfo = warmedPlayInfo,
+                            detail = freshDetail ?: selectedSubject,
+                            seasonsList = updatedSeasons,
+                            episodesList = freshEpisodes,
+                            cachedAtMs = System.currentTimeMillis()
+                        )
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                } finally {
+                    isSwitchingServer = false
+                }
+            }
+            return
         }
+
+        // Fast path: Instant cache hit updates qualities, subtitles, audio languages, seasons & episodes immediately
+        val cached = getFreshCachedServerBundle(cacheKey)
+        if (cached != null) {
+            isSwitchingServer = false
+            val livePos = currentPositionProvider?.invoke() ?: resumePositionMs
+            val applied = applyResolvedServerBundle(subject, cached, livePos)
+            if (applied != null) {
+                onStreamSwitched?.invoke(
+                    applied.stream,
+                    applied.qualityCount,
+                    applied.subtitleCount,
+                    applied.languageCount
+                )
+            }
+            return
+        }
+
+        // Background fetch: keep current video PLAYING smoothly while syncing ALL server data (detail, languages, subs, qualities, episodes)
+        isSwitchingServer = true
+        serverSwitchJob = viewModelScope.launch {
+            try {
+                val targetId = resolvePlayableSubjectId(subject)
+                val (freshDetail, resolvedPlayInfo) = kotlinx.coroutines.coroutineScope {
+                    val detailDef = async {
+                        try { repository.getDetail(targetId, forceRefresh = true) } catch (_: Exception) { null }
+                    }
+                    val playDef = async {
+                        repository.getPlayInfo(targetId, currentSeason, currentEpNum, resourceId = currentResId)
+                    }
+                    detailDef.await() to playDef.await()
+                }
+                if (selectedSubject?.id != subject.id) return@launch
+
+                val updatedSeasons = freshDetail?.let { extractFilteredSeasons(it) } ?: seasonsList
+                val seasonForEpisodes = when {
+                    currentSeason > 0 && (updatedSeasons.isEmpty() || updatedSeasons.contains(currentSeason)) -> currentSeason
+                    updatedSeasons.contains(selectedSeason) -> selectedSeason
+                    updatedSeasons.isNotEmpty() -> updatedSeasons.first()
+                    else -> selectedSeason
+                }
+                val freshEpisodes = if (subject.isTvShow && freshDetail != null && seasonForEpisodes > 0) {
+                    try {
+                        repository.getEpisodes(targetId, seasonForEpisodes)
+                    } catch (_: Exception) { episodesList }
+                } else episodesList
+
+                if (resolvedPlayInfo.streamList.isEmpty()) {
+                    // Still refresh metadata/languages/seasons if the new host returned them
+                    if (freshDetail != null) {
+                        applyFreshDetailPreservingSelection(subject, freshDetail)
+                        if (updatedSeasons.isNotEmpty()) seasonsList = updatedSeasons
+                        if (freshEpisodes.isNotEmpty()) episodesList = freshEpisodes
+                    }
+                    streamRefreshError = "${endpoint.displayName} returned no streams."
+                    return@launch
+                }
+
+                val bundle = CachedServerBundle(
+                    playInfo = resolvedPlayInfo,
+                    detail = freshDetail ?: originalSubjectDetail ?: subject,
+                    seasonsList = updatedSeasons,
+                    episodesList = freshEpisodes,
+                    cachedAtMs = System.currentTimeMillis()
+                )
+                serverBundleCache[cacheKey] = bundle
+
+                // Pre-warm the opening chunk into SimpleCache before cutting over for silky transitions
+                val candidateStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
+                    ?: resolvedPlayInfo.streamList.firstOrNull()
+                if (candidateStream != null && candidateStream.url != selectedStream?.url && prewarmStream != null) {
+                    try {
+                        kotlinx.coroutines.withTimeoutOrNull(1100L) {
+                            prewarmStream(candidateStream)
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                // Re-read the EXACT current playhead after network + prewarm so switch never jumps back
+                val livePos = currentPositionProvider?.invoke() ?: resumePositionMs
+                val applied = applyResolvedServerBundle(subject, bundle, livePos)
+                if (applied != null) {
+                    onStreamSwitched?.invoke(
+                        applied.stream,
+                        applied.qualityCount,
+                        applied.subtitleCount,
+                        applied.languageCount
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("MovieViewModel", "Server switch failed", e)
+                streamRefreshError = "Failed to load ${endpoint.displayName}."
+            } finally {
+                isSwitchingServer = false
+            }
+        }
+    }
+
+    private suspend fun resolvePlayableSubjectId(subject: MovieSubject): String {
+        var targetSubjectId = subject.id
+        if (targetSubjectId.startsWith(com.ronbox.data.network.CinemetaClient.PREFIX)) {
+            val servers = com.ronbox.data.network.AvailableServersResolver
+                .findFallbackPlayableSubject(subject, repository, prefs)
+            servers.firstOrNull()?.subject?.id?.let { targetSubjectId = it }
+        }
+        return targetSubjectId
     }
 
     fun loadEpisodesForSeason(season: Int) {
@@ -1911,6 +2314,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 selectedSubtitle = if (isDubSelected || !autoEnableSubtitles) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
                 isPlaying = true
                 playInfo = resolvedPlayInfo
+                cacheBundleForActiveServer(subject.id, episode.seasonNumber, episode.episodeNumber, selectedResource?.resourceId, resolvedPlayInfo)
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to fetch episode play info", e)
             } finally {
@@ -1963,6 +2367,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                         ?: resolvedPlayInfo.subTitleList.firstOrNull()
                 }
                 playInfo = resolvedPlayInfo
+                val sNum = if (episode != null && subject.isTvShow) episode.seasonNumber else 0
+                val eNum = if (episode != null && subject.isTvShow) episode.episodeNumber else 0
+                cacheBundleForActiveServer(subject.id, sNum, eNum, selectedResource?.resourceId, resolvedPlayInfo)
                 isPlaying = true
                 streamRefreshError = null
                 // Notify the UI that a fresh source is ready (used to force a player rebuild

@@ -254,7 +254,7 @@ fun SettingsScreen(
                         border = BorderStroke(0.75.dp, CinematicRed.copy(alpha = 0.4f))
                     ) {
                         Text(
-                            text = "v2.2",
+                            text = "v2.2.3",
                             color = CinematicRed,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,

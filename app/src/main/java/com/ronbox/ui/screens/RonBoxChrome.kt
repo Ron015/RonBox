@@ -51,7 +51,6 @@ import com.ronbox.ui.viewmodel.MovieViewModel
 fun RonBoxTopBar(
     activeTab: String,
     isLoggedIn: Boolean,
-    onSearchClick: () -> Unit,
     onHistoryClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
@@ -105,7 +104,7 @@ fun RonBoxTopBar(
                             "livetv" -> "Live Channels"
                             "download" -> "Download/RonBox"
                             "profile" -> "Account & Library"
-                            else -> "v2.2"
+                            else -> "v2.2.3"
                         }
                         if (subtitle.isNotEmpty()) {
                             Text(
@@ -118,40 +117,11 @@ fun RonBoxTopBar(
                     }
                 }
 
-                // Right actions: Search, History & Settings on top bar
+                // Right actions: History & Settings on top bar
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    IconButton(
-                        onClick = onSearchClick,
-                        modifier = Modifier.testTag("top_search_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (activeTab == "search") CinematicRed.copy(alpha = 0.22f)
-                                    else ObsidianCard
-                                )
-                                .border(
-                                    1.dp,
-                                    if (activeTab == "search") AccentAmber.copy(alpha = 0.55f)
-                                    else Color.White.copy(alpha = 0.1f),
-                                    CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Search",
-                                tint = if (activeTab == "search") AccentAmber else TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
                     IconButton(
                         onClick = onHistoryClick,
                         modifier = Modifier.testTag("top_history_button")
@@ -233,6 +203,7 @@ fun RonBoxFloatingBottomBar(
         } else {
             listOf(
                 RonBoxNavItem("home", "Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+                RonBoxNavItem("search", "Search", Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
                 RonBoxNavItem("livetv", "Live TV", Icons.Filled.LiveTv, Icons.Outlined.LiveTv, "nav_livetv"),
                 RonBoxNavItem("download", "Downloads", Icons.Filled.Download, Icons.Outlined.Download, "nav_download"),
                 RonBoxNavItem("profile", "Profile", Icons.Filled.Person, Icons.Outlined.Person, "nav_profile")
@@ -246,12 +217,12 @@ fun RonBoxFloatingBottomBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 40.dp, vertical = 6.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(min = 216.dp, max = 300.dp),
+                .widthIn(min = 264.dp, max = 352.dp),
             shape = RoundedCornerShape(26.dp),
             color = Color(0xFF0D1726),
             border = BorderStroke(
@@ -263,7 +234,7 @@ fun RonBoxFloatingBottomBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 val itemWidth = maxWidth / items.size
                 val density = androidx.compose.ui.platform.LocalDensity.current

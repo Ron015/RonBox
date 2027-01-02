@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -162,7 +163,7 @@ fun UnifiedPlayerSettingsRows(
             }
         )
         OldThemeToggleRow(
-            icon = if (proState.isPlayerMuted) Icons.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+            icon = if (proState.isPlayerMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
             title = "Mute Audio",
             checked = proState.isPlayerMuted,
             onCheckedChange = { proState.isPlayerMuted = it }

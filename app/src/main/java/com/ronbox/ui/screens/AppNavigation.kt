@@ -1006,10 +1006,6 @@ fun MainContent(viewModel: MovieViewModel) {
                     RonBoxTopBar(
                         activeTab = activeTab,
                         isLoggedIn = viewModel.isLoggedIn,
-                        onSearchClick = {
-                            if (activeTab != "search") tabBeforeSearch = activeTab
-                            activeTab = "search"
-                        },
                         onHistoryClick = {
                             tabBeforeHistory = activeTab
                             activeTab = "history"
@@ -1019,7 +1015,7 @@ fun MainContent(viewModel: MovieViewModel) {
                 }
             },
             bottomBar = {
-                if (showChromeBars && isTopLevelTab && activeTab != "search") {
+                if (showChromeBars && isTopLevelTab) {
                     RonBoxFloatingBottomBar(
                         activeTab = activeTab,
                         isForceUpdateActive = isForceUpdateActive,

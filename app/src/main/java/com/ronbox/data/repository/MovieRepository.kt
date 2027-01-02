@@ -968,9 +968,11 @@ class MovieRepository(
         return subjectId.removePrefix("anifam_").toIntOrNull()
     }
 
-    suspend fun getDetail(subjectId: String): MovieSubject? = withContext(Dispatchers.IO) {
-        val cached = detailCache[subjectId]
-        if (cached != null && !isArchiveSubject(subjectId)) return@withContext cached
+    suspend fun getDetail(subjectId: String, forceRefresh: Boolean = false): MovieSubject? = withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+            val cached = detailCache[subjectId]
+            if (cached != null && !isArchiveSubject(subjectId)) return@withContext cached
+        }
 
         if (isArchiveSubject(subjectId)) {
             val res = com.ronbox.data.network.InternetArchiveClient.getDetail(subjectId)
@@ -1002,7 +1004,7 @@ class MovieRepository(
             }
             res
         } else if (isCastleSubject(subjectId)) {
-            val res = CastleNetworkClient.getDetail(subjectId)
+            val res = CastleNetworkClient.getDetail(subjectId, forceRefresh = forceRefresh)
             if (res != null) {
                 detailCache[subjectId] = res
                 detailCache[res.id] = res

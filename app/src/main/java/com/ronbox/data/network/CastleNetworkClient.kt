@@ -841,10 +841,12 @@ object CastleNetworkClient {
     }
 
 
-    suspend fun getDetail(movieId: String): MovieSubject? = withContext(Dispatchers.IO) {
+    suspend fun getDetail(movieId: String, forceRefresh: Boolean = false): MovieSubject? = withContext(Dispatchers.IO) {
         val cleanId = movieId.removePrefix("castle_")
-        val cached = detailCache[cleanId] ?: detailCache["castle_$cleanId"]
-        if (cached != null) return@withContext cached
+        if (!forceRefresh) {
+            val cached = detailCache[cleanId] ?: detailCache["castle_$cleanId"]
+            if (cached != null) return@withContext cached
+        }
 
         val params = mapOf("movieId" to cleanId)
         val json = executeGet("film-api/v1.9.9/movie", params) ?: return@withContext null
