@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material3.Button
@@ -39,6 +41,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ronbox.data.model.PlayInfo
 import com.ronbox.data.model.ResourceDetector
+import com.ronbox.data.network.InbuiltServerEndpoint
 import com.ronbox.data.preferences.PreferencesManager
 import com.ronbox.download.DownloadChoice
 import com.ronbox.download.DownloadEpisode
@@ -94,7 +98,9 @@ fun UniversalDownloadSheet(
     resolveVariant: suspend (DownloadOptions, String?, DownloadEpisode?) -> PlayInfo,
     onDismiss: () -> Unit,
     onConfirm: (DownloadChoice) -> Unit,
-    actionMode: SheetActionMode = SheetActionMode.DOWNLOAD
+    actionMode: SheetActionMode = SheetActionMode.DOWNLOAD,
+    servers: List<InbuiltServerEndpoint> = emptyList(),
+    onSelectServer: ((InbuiltServerEndpoint) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -247,6 +253,64 @@ fun UniversalDownloadSheet(
                 modifier = Modifier.padding(vertical = 8.dp),
                 color = Color.White.copy(alpha = 0.08f)
             )
+
+            val onlineServers = remember(servers) { servers.filterNot { it.isReachable == false } }
+            if (onlineServers.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item {
+                        Icon(
+                            imageVector = Icons.Filled.Dns,
+                            contentDescription = "Server",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    items(onlineServers, key = { it.id }) { ep ->
+                        val active = ep.isActive
+                        val dotColor = when {
+                            active -> Color(0xFF4ADE80)
+                            ep.latencyMs != null && ep.latencyMs < 400 -> Color(0xFF4ADE80)
+                            ep.latencyMs != null && ep.latencyMs < 900 -> Color(0xFFFBBF24)
+                            else -> Color(0xFF60A5FA)
+                        }
+                        Surface(
+                            onClick = { onSelectServer?.invoke(ep) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) CinematicRed.copy(alpha = 0.2f) else ObsidianCard,
+                            border = BorderStroke(
+                                width = if (active) 1.dp else 0.75.dp,
+                                color = if (active) CinematicRed else Color.White.copy(alpha = 0.14f)
+                            )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Text(
+                                    text = ep.shortLabel(),
+                                    color = if (active) Color.White else TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
 
             LazyColumn(
                 modifier = Modifier.weight(1f, fill = false),

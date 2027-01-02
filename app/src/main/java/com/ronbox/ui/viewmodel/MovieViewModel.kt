@@ -1795,13 +1795,15 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectInbuiltServer(endpoint: com.ronbox.data.network.InbuiltServerEndpoint) {
         com.ronbox.data.network.AvailableServersResolver.pinInbuiltServer(endpoint)
-        availableServers = availableServers
+        val filtered = availableServers
+            .filterNot { it.isReachable == false }
+            .ifEmpty { availableServers.take(1) }
             .map { it.copy(isActive = it.serverUrl.equals(endpoint.serverUrl, ignoreCase = true)) }
             .sortedWith(
                 compareByDescending<com.ronbox.data.network.InbuiltServerEndpoint> { it.isActive }
-                    .thenByDescending { it.isReachable == true }
                     .thenBy { it.latencyMs ?: Long.MAX_VALUE }
             )
+        availableServers = filtered.mapIndexed { idx, ep -> ep.copy(displayName = "Server ${idx + 1}") }
     }
 
     fun loadEpisodesForSeason(season: Int) {

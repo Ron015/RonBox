@@ -93,47 +93,80 @@ fun OttHubScreen(
         isLoadingHub = true
         try {
             val isInIndia = viewModel.detectedDeviceIso.equals("IN", ignoreCase = true)
-            var loadedNativeMx = false
-            var loadedNativePikaShow = false
-            if (platform.id == "pikashow") {
-                val allSeries = com.ronbox.data.network.PikaShowNetworkClient.getSeriesCatalog()
-                com.ronbox.data.network.PikaShowNetworkClient.prefetchSearchCatalogsInBackground()
-                if (allSeries.isNotEmpty()) {
-                    topMovies = allSeries.take(15)
-                    topShows = allSeries.drop(15).take(20).ifEmpty { allSeries.take(15) }
-                    recentMovies = allSeries.take(20)
-                    popularShows = allSeries.drop(10).take(20).ifEmpty { allSeries.take(15) }
-                    actionContent = allSeries.filter { it.genres.any { g -> g.contains("action", ignoreCase = true) } }.take(20)
-                    comedyContent = allSeries.filter { it.genres.any { g -> g.contains("comedy", ignoreCase = true) } }.take(20)
-                    dramaContent = allSeries.filter { it.genres.any { g -> g.contains("drama", ignoreCase = true) } }.take(20)
-                    thrillerContent = allSeries.filter {
-                        it.genres.any { g -> g.contains("thriller", ignoreCase = true) || g.contains("crime", ignoreCase = true) }
-                    }.take(20)
-                    loadedNativePikaShow = true
+            var loadedNative = false
+
+            fun populateFromSections(sections: List<com.ronbox.data.model.CategorySection>) {
+                val allItems = sections.flatMap { it.items }.distinctBy { it.id }
+                if (allItems.isEmpty()) return
+                val movies = allItems.filter { !it.isTvShow }
+                val shows = allItems.filter { it.isTvShow }
+                topMovies = movies.take(15).ifEmpty { allItems.take(15) }
+                topShows = shows.take(15).ifEmpty { allItems.take(15) }
+                recentMovies = sections.getOrNull(0)?.items ?: allItems.take(15)
+                popularShows = sections.getOrNull(1)?.items ?: shows.take(15)
+                actionContent = sections.firstOrNull { it.title.contains("action", ignoreCase = true) }?.items
+                    ?: sections.getOrNull(2)?.items ?: emptyList()
+                comedyContent = sections.firstOrNull { it.title.contains("comedy", ignoreCase = true) }?.items
+                    ?: sections.getOrNull(3)?.items ?: emptyList()
+                dramaContent = sections.firstOrNull { it.title.contains("drama", ignoreCase = true) }?.items
+                    ?: sections.getOrNull(4)?.items ?: emptyList()
+                thrillerContent = sections.firstOrNull {
+                    it.title.contains("thriller", ignoreCase = true) ||
+                        it.title.contains("crime", ignoreCase = true) ||
+                        it.title.contains("horror", ignoreCase = true)
+                }?.items ?: sections.getOrNull(5)?.items ?: emptyList()
+                loadedNative = true
+            }
+
+            when {
+                platform.id == "pikashow" -> {
+                    val allSeries = com.ronbox.data.network.PikaShowNetworkClient.getSeriesCatalog()
+                    com.ronbox.data.network.PikaShowNetworkClient.prefetchSearchCatalogsInBackground()
+                    if (allSeries.isNotEmpty()) {
+                        topMovies = allSeries.take(15)
+                        topShows = allSeries.drop(15).take(20).ifEmpty { allSeries.take(15) }
+                        recentMovies = allSeries.take(20)
+                        popularShows = allSeries.drop(10).take(20).ifEmpty { allSeries.take(15) }
+                        actionContent = allSeries.filter { it.genres.any { g -> g.contains("action", ignoreCase = true) } }.take(20)
+                        comedyContent = allSeries.filter { it.genres.any { g -> g.contains("comedy", ignoreCase = true) } }.take(20)
+                        dramaContent = allSeries.filter { it.genres.any { g -> g.contains("drama", ignoreCase = true) } }.take(20)
+                        thrillerContent = allSeries.filter {
+                            it.genres.any { g -> g.contains("thriller", ignoreCase = true) || g.contains("crime", ignoreCase = true) }
+                        }.take(20)
+                        loadedNative = true
+                    }
                 }
-            } else if (platform.id == "mxplayer" && isInIndia) {
-                val sections = com.ronbox.data.network.MxPlayerNetworkClient.getHomeSections()
-                if (sections.isNotEmpty()) {
-                    val allItems = sections.flatMap { it.items }.distinctBy { it.id }
-                    val movies = allItems.filter { !it.isTvShow }
-                    val shows = allItems.filter { it.isTvShow }
-                    topMovies = movies.take(15).ifEmpty { allItems.take(15) }
-                    topShows = shows.take(15).ifEmpty { allItems.take(15) }
-                    recentMovies = sections.getOrNull(0)?.items ?: allItems.take(15)
-                    popularShows = sections.getOrNull(1)?.items ?: shows.take(15)
-                    actionContent = sections.firstOrNull { it.title.contains("action", ignoreCase = true) }?.items
-                        ?: sections.getOrNull(2)?.items ?: emptyList()
-                    comedyContent = sections.firstOrNull { it.title.contains("comedy", ignoreCase = true) }?.items
-                        ?: sections.getOrNull(3)?.items ?: emptyList()
-                    dramaContent = sections.firstOrNull { it.title.contains("drama", ignoreCase = true) }?.items
-                        ?: sections.getOrNull(4)?.items ?: emptyList()
-                    thrillerContent = sections.firstOrNull { it.title.contains("thriller", ignoreCase = true) || it.title.contains("crime", ignoreCase = true) }?.items
-                        ?: sections.getOrNull(5)?.items ?: emptyList()
-                    loadedNativeMx = allItems.isNotEmpty()
+                platform.id == "mxplayer" && isInIndia -> {
+                    val sections = com.ronbox.data.network.MxPlayerNetworkClient.getHomeSections()
+                    populateFromSections(sections)
+                }
+                platform.id == "pluto_hub" -> {
+                    val sections = com.ronbox.data.network.PlutoTvVodClient.getHomeSections()
+                    populateFromSections(sections)
+                }
+                platform.id == "archive_hub" -> {
+                    val sections = com.ronbox.data.network.InternetArchiveClient.getHomeSections()
+                    populateFromSections(sections)
+                }
+                platform.id == "anifam_hub" -> {
+                    val sections = viewModel.repository.fetchSectionsForProvider(
+                        com.ronbox.data.preferences.PreferencesManager.PROVIDER_ANIFAM, 0, 1, 50
+                    )
+                    populateFromSections(sections)
+                }
+                platform.id == "castle_hub" -> {
+                    val sections = com.ronbox.data.network.CastleNetworkClient.getCategorySections(0, 1)
+                    populateFromSections(sections)
+                }
+                platform.id == "moviebox_hub" -> {
+                    val sections = viewModel.repository.fetchSectionsForProvider(
+                        com.ronbox.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, 0, 1, 50
+                    )
+                    populateFromSections(sections)
                 }
             }
 
-            if (platform.castlePlatformId != null) {
+            if (!loadedNative && platform.castlePlatformId != null) {
                 coroutineScope {
                     val pid = platform.castlePlatformId
                     val dAll = async { com.ronbox.data.network.CastleNetworkClient.getOttContent(pid, page = 1, size = 30) }
@@ -145,16 +178,23 @@ fun OttHubScreen(
                     val dThriller = async { com.ronbox.data.network.CastleNetworkClient.getOttFilteredContent(pid, genreId = 1005, size = 20) }
 
                     val allList = dAll.await()
-                    topMovies = dMovies.await().ifEmpty { allList.filter { !it.isTvShow } }
-                    topShows = dShows.await().ifEmpty { allList.filter { it.isTvShow } }
-                    recentMovies = allList.take(15)
-                    popularShows = topShows.take(15)
-                    actionContent = dAction.await()
-                    comedyContent = dComedy.await()
-                    dramaContent = dDrama.await()
-                    thrillerContent = dThriller.await()
+                    val mList = dMovies.await().ifEmpty { allList.filter { !it.isTvShow } }
+                    val sList = dShows.await().ifEmpty { allList.filter { it.isTvShow } }
+                    if (allList.isNotEmpty() || mList.isNotEmpty() || sList.isNotEmpty()) {
+                        topMovies = mList
+                        topShows = sList
+                        recentMovies = allList.take(15)
+                        popularShows = sList.take(15)
+                        actionContent = dAction.await()
+                        comedyContent = dComedy.await()
+                        dramaContent = dDrama.await()
+                        thrillerContent = dThriller.await()
+                        loadedNative = true
+                    }
                 }
-            } else if (!loadedNativeMx && !loadedNativePikaShow) {
+            }
+
+            if (!loadedNative && (platform.watchProviderId != null || platform.networkId != null || platform.companyId != null)) {
                 coroutineScope {
                     val dTopMovies = async { TmdbOttService.getTopMovies(platform) }
                     val dTopShows = async { TmdbOttService.getTopShows(platform) }
@@ -191,20 +231,30 @@ fun OttHubScreen(
         isSearching = true
         delay(400)
         try {
-            if (platform.id == "pikashow") {
-                searchResults = com.ronbox.data.network.PikaShowNetworkClient.searchSeries(searchQuery.trim())
-            } else if (platform.id == "mxplayer" && viewModel.detectedDeviceIso.equals("IN", ignoreCase = true)) {
-                val mxResults = com.ronbox.data.network.MxPlayerNetworkClient.search(searchQuery.trim())
-                searchResults = if (mxResults.isNotEmpty()) {
-                    mxResults
-                } else {
-                    TmdbOttService.searchPlatform(platform, searchQuery.trim())
+            val q = searchQuery.trim()
+            searchResults = when {
+                platform.id == "pikashow" -> com.ronbox.data.network.PikaShowNetworkClient.searchSeries(q)
+                platform.id == "mxplayer" && viewModel.detectedDeviceIso.equals("IN", ignoreCase = true) -> {
+                    val mxResults = com.ronbox.data.network.MxPlayerNetworkClient.search(q)
+                    mxResults.ifEmpty { TmdbOttService.searchPlatform(platform, q) }
                 }
-            } else if (platform.castlePlatformId != null) {
-                searchResults = com.ronbox.data.network.CastleNetworkClient.search(searchQuery.trim())
-            } else {
-                val results = TmdbOttService.searchPlatform(platform, searchQuery.trim())
-                searchResults = results
+                platform.id == "pluto_hub" -> com.ronbox.data.network.PlutoTvVodClient.search(q)
+                platform.id == "archive_hub" -> com.ronbox.data.network.InternetArchiveClient.search(q)
+                platform.id == "anifam_hub" -> viewModel.repository.searchSingleProvider(
+                    com.ronbox.data.preferences.PreferencesManager.PROVIDER_ANIFAM, q, 1
+                )
+                platform.id == "castle_hub" || platform.castlePlatformId != null -> {
+                    val castleRes = com.ronbox.data.network.CastleNetworkClient.search(q)
+                    castleRes.ifEmpty {
+                        if (platform.watchProviderId != null || platform.networkId != null) {
+                            TmdbOttService.searchPlatform(platform, q)
+                        } else emptyList()
+                    }
+                }
+                platform.id == "moviebox_hub" -> viewModel.repository.searchSingleProvider(
+                    com.ronbox.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, q, 1
+                )
+                else -> TmdbOttService.searchPlatform(platform, q)
             }
         } catch (_: Exception) {
             searchResults = emptyList()
@@ -272,10 +322,8 @@ fun OttHubScreen(
                                 tint = Color.White
                             )
                         }
-                        Image(
-                            painter = painterResource(id = platform.iconRes),
-                            contentDescription = platform.name,
-                            contentScale = ContentScale.Crop,
+                        OttPlatformLogoBox(
+                            platform = platform,
                             modifier = Modifier
                                 .size(32.dp)
                                 .clip(RoundedCornerShape(7.dp))
@@ -322,10 +370,8 @@ fun OttHubScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Image(
-                        painter = painterResource(id = platform.iconRes),
-                        contentDescription = platform.name,
-                        contentScale = ContentScale.Crop,
+                    OttPlatformLogoBox(
+                        platform = platform,
                         modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
                     )
                 }
@@ -417,10 +463,8 @@ fun OttHubScreen(
                                         tint = Color.White
                                     )
                                 }
-                                Image(
-                                    painter = painterResource(id = platform.iconRes),
-                                    contentDescription = platform.name,
-                                    contentScale = ContentScale.Crop,
+                                OttPlatformLogoBox(
+                                    platform = platform,
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(RoundedCornerShape(7.dp))
@@ -783,10 +827,8 @@ fun OttSearchContent(
                 )
             }
             Spacer(modifier = Modifier.width(4.dp))
-            Image(
-                painter = painterResource(id = platform.iconRes),
-                contentDescription = platform.name,
-                contentScale = ContentScale.Crop,
+            OttPlatformLogoBox(
+                platform = platform,
                 modifier = Modifier
                     .size(32.dp)
                     .clip(RoundedCornerShape(7.dp))
@@ -931,3 +973,43 @@ fun SmartOttPoster(
         modifier = modifier
     )
 }
+
+@Composable
+private fun OttPlatformLogoBox(
+    platform: OttPlatform,
+    modifier: Modifier = Modifier
+) {
+    if (platform.iconRes != 0) {
+        Image(
+            painter = painterResource(id = platform.iconRes),
+            contentDescription = platform.name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            platform.brandColor.copy(alpha = 0.35f),
+                            platform.bgGradientTop
+                        )
+                    )
+                )
+                .border(1.dp, platform.brandColor.copy(alpha = 0.5f), RoundedCornerShape(7.dp))
+        ) {
+            Text(
+                text = (platform.badgeText ?: platform.name.take(2)).take(4),
+                color = if (platform.brandColor == Color(0xFFFFF200) || platform.brandColor == Color(0xFFF5C518)) {
+                    platform.brandColor
+                } else Color.White,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+

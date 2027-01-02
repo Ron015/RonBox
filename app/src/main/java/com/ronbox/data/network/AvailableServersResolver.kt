@@ -28,8 +28,11 @@ data class InbuiltServerEndpoint(
     val isActive: Boolean = false,
     val isReachable: Boolean? = null,
     val latencyMs: Long? = null,
-    val canPinHost: Boolean = false
-)
+    val canPinHost: Boolean = false,
+    val displayName: String = "Server"
+) {
+    fun shortLabel(): String = if (latencyMs != null) "$displayName · ${latencyMs}ms" else displayName
+}
 
 /**
  * Internal match used only when a metadata-only item (e.g. Cinemeta/IMDb) needs to
@@ -139,9 +142,15 @@ object AvailableServersResolver {
         return score.coerceAtLeast(0)
     }
 
+    private fun renumber(list: List<InbuiltServerEndpoint>): List<InbuiltServerEndpoint> {
+        return list.mapIndexed { idx, ep ->
+            ep.copy(displayName = "Server ${idx + 1}")
+        }
+    }
+
     /**
-     * Returns all real inbuilt server URLs belonging to the given title's fetch backend
-     * (API mirrors, TV BFF hosts, embed hosts, stitcher/VOD edges, CDN origins).
+     * Returns all real inbuilt server endpoints for the given title's fetch backend,
+     * labeled cleanly as Server 1, Server 2, etc. (never exposing raw URLs in the UI).
      */
     fun getInbuiltEndpointsForSubject(
         subject: MovieSubject,
@@ -162,7 +171,8 @@ object AvailableServersResolver {
                     roleLabel = role,
                     providerId = providerId,
                     isActive = active,
-                    canPinHost = canPin
+                    canPinHost = canPin,
+                    displayName = "Server ${raw.size + 1}"
                 )
             )
         }
@@ -173,56 +183,55 @@ object AvailableServersResolver {
                 CastleNetworkClient.SERVER_HOSTS.forEachIndexed { idx, url ->
                     addEndpoint(
                         url = url,
-                        role = if (idx == 0) "Primary API" else "API Mirror ${idx + 1}",
+                        role = if (idx == 0) "Primary" else "Mirror",
                         active = url.equals(active, ignoreCase = true),
                         canPin = true
                     )
                 }
             }
             PreferencesManager.PROVIDER_PIKASHOW -> {
-                addEndpoint("https://manoda.co", "Catalog API", true)
-                addEndpoint("https://quske451vub.com", "Embed Mirror 1", false)
-                addEndpoint("https://hetka452fer.com", "Embed Mirror 2", false)
-                addEndpoint("https://streamtape.site", "Stream Host", false)
+                addEndpoint("https://manoda.co", "Primary", true)
+                addEndpoint("https://quske451vub.com", "Mirror", false)
+                addEndpoint("https://hetka452fer.com", "Mirror", false)
+                addEndpoint("https://streamtape.site", "Stream", false)
             }
             PreferencesManager.PROVIDER_MXPLAYER -> {
-                addEndpoint("https://api.mxplayer.in", "API Endpoint", true)
-                addEndpoint("https://seo.mxplayer.in", "Catalog Mirror", false)
-                addEndpoint("https://d3sgzbosmwirao.cloudfront.net", "CloudFront CDN", false)
+                addEndpoint("https://api.mxplayer.in", "Primary", true)
+                addEndpoint("https://seo.mxplayer.in", "Mirror", false)
+                addEndpoint("https://d3sgzbosmwirao.cloudfront.net", "CDN", false)
             }
             PreferencesManager.PROVIDER_PLUTO -> {
-                addEndpoint("https://service-vod.clusters.pluto.tv", "VOD API", true)
-                addEndpoint("https://boot.pluto.tv", "Session Boot", false)
-                addEndpoint("https://api.pluto.tv", "Catalog v3", false)
-                addEndpoint("https://cfd-v4-service-stitcher-use1-1.prd.pluto.tv", "HLS Stitcher 1", false)
-                addEndpoint("https://service-stitcher.clusters.pluto.tv", "HLS Stitcher 2", false)
+                addEndpoint("https://service-vod.clusters.pluto.tv", "Primary", true)
+                addEndpoint("https://boot.pluto.tv", "Boot", false)
+                addEndpoint("https://api.pluto.tv", "Catalog", false)
+                addEndpoint("https://cfd-v4-service-stitcher-use1-1.prd.pluto.tv", "Stream", false)
+                addEndpoint("https://service-stitcher.clusters.pluto.tv", "Mirror", false)
             }
             PreferencesManager.PROVIDER_ARCHIVE -> {
-                addEndpoint("https://archive.org", "Origin & Stream", true)
+                addEndpoint("https://archive.org", "Primary", true)
             }
             PreferencesManager.PROVIDER_CINEMETA -> {
-                addEndpoint("https://v3-cinemeta.strem.io", "Metadata API", true)
-                // Also include playable movie/TV backend endpoints used to fetch streams
-                MovieBoxTokenSigner.API_SERVERS.take(3).forEachIndexed { idx, url ->
-                    addEndpoint(url, "Stream Mirror ${idx + 1}", false, canPin = true)
+                addEndpoint("https://v3-cinemeta.strem.io", "Metadata", true)
+                MovieBoxTokenSigner.API_SERVERS.take(3).forEach { url ->
+                    addEndpoint(url, "Mirror", false, canPin = true)
                 }
             }
             PreferencesManager.PROVIDER_ANIFAM -> {
-                addEndpoint("https://anifam.net", "Origin API", true)
+                addEndpoint("https://anifam.net", "Primary", true)
             }
             PreferencesManager.PROVIDER_ANILIST -> {
-                addEndpoint("https://graphql.anilist.co", "GraphQL API", true)
+                addEndpoint("https://graphql.anilist.co", "Primary", true)
             }
             PreferencesManager.PROVIDER_HIANIME -> {
                 val custom = prefs.hiAnimeBaseUrl.trim()
-                if (custom.isNotBlank()) addEndpoint(custom, "Custom Server", true)
-                addEndpoint("https://aniwatch-api-gamma-lilac.vercel.app", "Public Mirror 1", custom.isBlank())
-                addEndpoint("https://api-anime-rouge.vercel.app", "Public Mirror 2", false)
+                if (custom.isNotBlank()) addEndpoint(custom, "Custom", true)
+                addEndpoint("https://aniwatch-api-gamma-lilac.vercel.app", "Mirror", custom.isBlank())
+                addEndpoint("https://api-anime-rouge.vercel.app", "Mirror", false)
             }
             PreferencesManager.PROVIDER_CONSUMET -> {
                 val custom = prefs.consumetBaseUrl.trim()
-                if (custom.isNotBlank()) addEndpoint(custom, "Custom Server", true)
-                addEndpoint("https://consumet-api-tau.vercel.app", "Public Mirror", custom.isBlank())
+                if (custom.isNotBlank()) addEndpoint(custom, "Custom", true)
+                addEndpoint("https://consumet-api-tau.vercel.app", "Mirror", custom.isBlank())
             }
             else -> {
                 val activeApi = MovieBoxTokenSigner.getActiveHost(isTvBff = false)
@@ -230,7 +239,7 @@ object AvailableServersResolver {
                 MovieBoxTokenSigner.API_SERVERS.forEachIndexed { idx, url ->
                     addEndpoint(
                         url = url,
-                        role = if (idx == 0) "Primary API" else "API Mirror ${idx + 1}",
+                        role = if (idx == 0) "Primary" else "Mirror",
                         active = url.equals(activeApi, ignoreCase = true),
                         canPin = true
                     )
@@ -239,7 +248,7 @@ object AvailableServersResolver {
                     if (raw.none { it.serverUrl.equals(url.trimEnd('/'), ignoreCase = true) }) {
                         addEndpoint(
                             url = url,
-                            role = "TV BFF Mirror",
+                            role = "HD Mirror",
                             active = url.equals(activeTv, ignoreCase = true),
                             canPin = true
                         )
@@ -248,27 +257,28 @@ object AvailableServersResolver {
             }
         }
 
-        // Ensure at least one endpoint is marked active
-        return if (raw.isNotEmpty() && raw.none { it.isActive }) {
+        val normalized = if (raw.isNotEmpty() && raw.none { it.isActive }) {
             raw.mapIndexed { idx, ep -> ep.copy(isActive = idx == 0) }
         } else {
             raw
         }
+        return renumber(normalized)
     }
 
     fun getCachedEndpoints(subject: MovieSubject, prefs: PreferencesManager): List<InbuiltServerEndpoint> {
         val providerId = detectProviderId(subject.id, PreferencesManager.PROVIDER_MOVIEBOX)
         val cached = probeCache[providerId]
-        if (cached != null && cached.isNotEmpty()) {
+        if (!cached.isNullOrEmpty()) {
             val activeNow = when (providerId) {
                 PreferencesManager.PROVIDER_CASTLE -> CastleNetworkClient.getActiveHost()
                 PreferencesManager.PROVIDER_MOVIEBOX, PreferencesManager.PROVIDER_CINEMETA ->
                     MovieBoxTokenSigner.getActiveHost(isTvBff = false)
                 else -> null
             }
-            return if (activeNow != null) {
+            val updated = if (activeNow != null) {
                 cached.map { it.copy(isActive = it.serverUrl.equals(activeNow, ignoreCase = true)) }
             } else cached
+            return renumber(updated.filterNot { it.isReachable == false }.ifEmpty { updated.take(1) })
         }
         return getInbuiltEndpointsForSubject(subject, prefs)
     }
@@ -309,13 +319,21 @@ object AvailableServersResolver {
             }.awaitAll()
         }
 
-        val sorted = probed.sortedWith(
-            compareByDescending<InbuiltServerEndpoint> { it.isActive }
-                .thenByDescending { it.isReachable == true }
-                .thenBy { it.latencyMs ?: Long.MAX_VALUE }
-        )
-        probeCache[providerId] = sorted
-        sorted
+        // Hide offline servers completely! Only show online/reachable servers sorted by ping.
+        val onlineOnly = probed.filter { it.isReachable == true }
+        val sortedOnline = (if (onlineOnly.isNotEmpty()) onlineOnly else listOfNotNull(probed.firstOrNull { it.isActive } ?: probed.firstOrNull()))
+            .sortedWith(
+                compareByDescending<InbuiltServerEndpoint> { it.isActive }
+                    .thenBy { it.latencyMs ?: Long.MAX_VALUE }
+            )
+            .let { list ->
+                if (list.isNotEmpty() && list.none { it.isActive }) {
+                    list.mapIndexed { idx, ep -> ep.copy(isActive = idx == 0) }
+                } else list
+            }
+        val numbered = renumber(sortedOnline)
+        probeCache[providerId] = numbered
+        numbered
     }
 
     fun pinInbuiltServer(endpoint: InbuiltServerEndpoint): Boolean {
@@ -327,13 +345,15 @@ object AvailableServersResolver {
         }
         if (pinned) {
             probeCache[endpoint.providerId]?.let { existing ->
-                probeCache[endpoint.providerId] = existing
+                val updated = existing
+                    .filterNot { it.isReachable == false }
                     .map { it.copy(isActive = it.serverUrl.equals(endpoint.serverUrl, ignoreCase = true)) }
-                    .sortedWith(
+                probeCache[endpoint.providerId] = renumber(
+                    updated.sortedWith(
                         compareByDescending<InbuiltServerEndpoint> { it.isActive }
-                            .thenByDescending { it.isReachable == true }
                             .thenBy { it.latencyMs ?: Long.MAX_VALUE }
                     )
+                )
             }
         }
         return pinned

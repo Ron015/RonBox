@@ -246,14 +246,124 @@ object InternetArchiveClient {
         }
     }
 
+    private val searchNoiseRegex = Regex(
+        """(?i)\b(?:1080p|720p|480p|360p|4k|uhd|hdr|web[\s._-]?dl|webrip|bluray|blu[\s._-]?ray|bdrip|dvdrip|hdrip|brrip|camrip|hdcam|x264|x265|hevc|aac|dts|full\s+movie|hindi\s+dubbed|dual\s+audio|english\s+sub(?:title)?s?|esub|subbed|dubbed|unrated|extended\s+cut|director'?s\s+cut|download|watch\s+online)\b"""
+    )
+    private val searchYearRegex = Regex("""\b(19\d{2}|20\d{2})\b""")
+    private val junkTitleRegex = Regex(
+        """(?i)(?:^|[\s(\[\-_/,:])(?:trailer|teaser|promo|preview|commercial|advert|ad\s+spot|reaction|review|explained|ending\s+explained|interview|behind\s+the\s+scenes|making\s+of|bloopers?|gag\s+reel|soundtrack|ost|theme\s+song|karaoke|podcast|webinar|lecture|sermon|tutorial|how\s+to|gameplay|walkthrough|speedrun|tiktok|compilation|meme|short\s+clip|sample\s+video|test\s+upload|home\s+video)(?:$|[\s)\]\-_/,:!?.])"""
+    )
+    private val luceneSpecialRegex = Regex("""([+\-&|!(){}\[\]^"~*?:\\/])""")
+    private val stopWords = setOf("the", "a", "an", "of", "and", "in", "on", "to", "for", "with", "at", "by", "from")
+
+    private fun normalizeForMatch(raw: String): String {
+        return raw.lowercase()
+            .replace(Regex("""\[[^\]]*\]"""), " ")
+            .replace(Regex("""\([^)]*\)"""), " ")
+            .replace(searchNoiseRegex, " ")
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    private fun escapeLuceneToken(token: String): String =
+        luceneSpecialRegex.replace(token) { "\\${it.value}" }
+
+    private fun scoreArchiveResult(targetNorm: String, targetTokens: Set<String>, targetYear: String?, item: MovieSubject): Int {
+        val titleNorm = normalizeForMatch(item.name)
+        if (titleNorm.isBlank()) return -100
+        if (junkTitleRegex.containsMatchIn(item.name) && !junkTitleRegex.containsMatchIn(targetNorm)) {
+            return -50
+        }
+
+        var score = when {
+            titleNorm == targetNorm -> 120
+            Regex("""^${Regex.escape(targetNorm)}(?:\s|$)""").containsMatchIn(titleNorm) -> 95
+            Regex("""(?:^|\s)${Regex.escape(targetNorm)}(?:\s|$)""").containsMatchIn(titleNorm) -> 80
+            titleNorm.contains(targetNorm) && targetNorm.length >= 4 -> 62
+            else -> {
+                val candTokens = titleNorm.split(' ').filter { it.length >= 2 && it !in stopWords }.toSet()
+                if (targetTokens.isEmpty() || candTokens.isEmpty()) 0
+                else {
+                    val overlap = targetTokens.intersect(candTokens).size
+                    val ratio = overlap.toFloat() / targetTokens.size.toFloat()
+                    when {
+                        ratio >= 0.99f -> 75
+                        ratio >= 0.75f -> 56
+                        ratio >= 0.5f && overlap >= 1 -> 34
+                        else -> 0
+                    }
+                }
+            }
+        }
+
+        if (targetYear != null && item.year?.startsWith(targetYear) == true) {
+            score += 20
+        }
+        if (item.genres.any { it.contains("Feature", true) || it.contains("Classic TV", true) || it.contains("Sci-Fi", true) }) {
+            score += 6
+        }
+        return score
+    }
+
     suspend fun search(query: String, page: Int = 1, rows: Int = 24): List<MovieSubject> =
         withContext(Dispatchers.IO) {
-            val cleaned = query.trim().replace(Regex("[\"()\\\\]"), " ")
-            if (cleaned.isBlank()) return@withContext emptyList()
-            val q = "mediatype:movies AND title:($cleaned)"
-            val titleHits = runSearchQuery(q, rows = rows, page = page)
-            if (titleHits.isNotEmpty()) return@withContext titleHits
-            runSearchQuery("mediatype:movies AND ($cleaned)", rows = rows, page = page)
+            val rawTrim = query.trim()
+            if (rawTrim.isBlank()) return@withContext emptyList()
+
+            val targetYear = searchYearRegex.find(rawTrim)?.groupValues?.getOrNull(1)
+            val cleanedBase = rawTrim
+                .replace(searchYearRegex, " ")
+                .replace(Regex("""\[[^\]]*\]"""), " ")
+                .replace(searchNoiseRegex, " ")
+                .replace(Regex("""[^a-zA-Z0-9\s']"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cleanedBase.isBlank()) return@withContext emptyList()
+
+            val targetNorm = normalizeForMatch(cleanedBase)
+            val rawTokens = cleanedBase.split(' ').map { it.trim('\'').lowercase() }.filter { it.length >= 2 }
+            val significantTokens = rawTokens.filter { it !in stopWords }.ifEmpty { rawTokens }.take(6)
+            val escapedTokens = significantTokens.map { escapeLuceneToken(it) }
+            val escapedPhrase = escapeLuceneToken(cleanedBase)
+
+            val videoFilter = "mediatype:movies AND -title:(trailer OR teaser OR reaction OR podcast OR webinar OR sermon OR tutorial OR karaoke OR gameplay)"
+            val yearClause = if (targetYear != null) " AND year:$targetYear" else ""
+            val fetchRows = (rows * 2).coerceAtMost(50)
+
+            val candidates = LinkedHashMap<String, MovieSubject>()
+            fun collect(items: List<MovieSubject>) {
+                for (it in items) candidates.putIfAbsent(it.id, it)
+            }
+
+            // Tier 1: Exact phrase match on title
+            collect(runSearchQuery("$videoFilter AND title:\"$escapedPhrase\"$yearClause", rows = fetchRows, page = page))
+
+            // Tier 2: Strict all-tokens AND match on title
+            if (candidates.size < rows && escapedTokens.isNotEmpty()) {
+                val andClause = escapedTokens.joinToString(" AND ")
+                collect(runSearchQuery("$videoFilter AND title:($andClause)$yearClause", rows = fetchRows, page = page))
+            }
+
+            // Tier 3: Retry without year constraint or across broader metadata
+            if (candidates.size < 8 && escapedTokens.isNotEmpty()) {
+                val andClause = escapedTokens.joinToString(" AND ")
+                collect(runSearchQuery("$videoFilter AND ($andClause)", rows = fetchRows, page = page))
+            }
+
+            // Tier 4: Fallback OR-match only if still empty
+            if (candidates.isEmpty() && escapedTokens.size > 1) {
+                val orClause = escapedTokens.joinToString(" OR ")
+                collect(runSearchQuery("$videoFilter AND title:($orClause)", rows = fetchRows, page = page))
+            }
+
+            val tokenSet = significantTokens.toSet()
+            candidates.values
+                .map { it to scoreArchiveResult(targetNorm, tokenSet, targetYear, it) }
+                .filter { (_, score) -> score >= 28 }
+                .sortedByDescending { it.second }
+                .map { it.first }
+                .take(rows)
         }
 
     suspend fun getTrending(page: Int = 1): List<MovieSubject> =

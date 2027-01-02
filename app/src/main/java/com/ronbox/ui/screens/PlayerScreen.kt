@@ -397,6 +397,11 @@ fun PlayerScreen(viewModel: MovieViewModel) {
 
     var activeSheet by remember { mutableStateOf<String?>(null) }
     var showPlayerDownloadQualitySheet by remember { mutableStateOf(false) }
+    LaunchedEffect(subject.id) {
+        if (viewModel.availableServers.isEmpty()) {
+            viewModel.resolveAvailableServers(subject)
+        }
+    }
     var isDownloadSelectionMode by remember { mutableStateOf(false) }
     var selectedDownloadQuality by remember { mutableStateOf(viewModel.defaultDownloadQuality.ifEmpty { "1080p" }) }
     val selectedDownloadEpisodes = remember { androidx.compose.runtime.mutableStateListOf<com.ronbox.data.model.Episode>() }
@@ -1928,6 +1933,16 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                 }
 
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // Compact active Server badge + ping dropdown
+                                    PlayerServerBadge(
+                                        servers = viewModel.availableServers,
+                                        compact = false,
+                                        onSelectServer = { ep ->
+                                            viewModel.selectInbuiltServer(ep)
+                                            Toast.makeText(context, "Switched to ${ep.displayName}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+
                                     // Cast to TV button
                                     IconButton(onClick = {
                                         if (castButtonRef != null) {
@@ -2443,6 +2458,16 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
+
+                                    // Compact active Server badge + ping dropdown
+                                    PlayerServerBadge(
+                                        servers = viewModel.availableServers,
+                                        compact = true,
+                                        onSelectServer = { ep ->
+                                            viewModel.selectInbuiltServer(ep)
+                                            Toast.makeText(context, "Switched to ${ep.displayName}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
 
                                     // HW / SW Decoder Badge
                                     Surface(
@@ -4343,6 +4368,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             qualities = playerDownloadQualities,
             isLoading = false,
             errorMessage = "No downloadable qualities available",
+            servers = viewModel.availableServers.filterNot { it.isReachable == false },
+            onSelectServer = { viewModel.selectInbuiltServer(it) },
             onSelectQuality = { selectedItem ->
                 showPlayerDownloadQualitySheet = false
                 val dlUrl = selectedItem.url.takeIf {
@@ -4385,6 +4412,109 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             },
             onDismiss = { showPlayerDownloadQualitySheet = false }
         )
+    }
+}
+
+@Composable
+private fun PlayerServerBadge(
+    servers: List<com.ronbox.data.network.InbuiltServerEndpoint>,
+    compact: Boolean,
+    onSelectServer: (com.ronbox.data.network.InbuiltServerEndpoint) -> Unit
+) {
+    val online = remember(servers) { servers.filterNot { it.isReachable == false } }
+    if (online.isEmpty()) return
+    val active = online.firstOrNull { it.isActive } ?: online.first()
+    var expanded by remember { mutableStateOf(false) }
+
+    val shortTag = active.displayName.replace("Server ", "S")
+    val label = if (compact) {
+        active.latencyMs?.let { "$shortTag · ${it}ms" } ?: shortTag
+    } else {
+        active.shortLabel()
+    }
+    val dotColor = when {
+        active.latencyMs != null && active.latencyMs < 400 -> Color(0xFF4ADE80)
+        active.latencyMs != null && active.latencyMs < 900 -> Color(0xFFFBBF24)
+        else -> Color(0xFF4ADE80)
+    }
+
+    Box {
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = Color.Black.copy(alpha = 0.55f),
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
+            modifier = Modifier
+                .padding(horizontal = 3.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { expanded = true }
+                .testTag("player_server_badge")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+                Text(
+                    text = label,
+                    color = Color.White,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(ObsidianCard)
+        ) {
+            online.forEach { ep ->
+                val isCurrent = ep.serverUrl.equals(active.serverUrl, ignoreCase = true)
+                val pingDot = when {
+                    isCurrent -> Color(0xFF4ADE80)
+                    ep.latencyMs != null && ep.latencyMs < 400 -> Color(0xFF4ADE80)
+                    ep.latencyMs != null && ep.latencyMs < 900 -> Color(0xFFFBBF24)
+                    else -> Color(0xFF60A5FA)
+                }
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(pingDot)
+                            )
+                            Text(
+                                text = ep.displayName,
+                                color = if (isCurrent) Color.White else TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Text(
+                                text = ep.latencyMs?.let { "${it}ms" } ?: "Online",
+                                color = if (isCurrent) Color(0xFFBBF7D0) else TextSecondary,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectServer(ep)
+                    }
+                )
+            }
+        }
     }
 }
 

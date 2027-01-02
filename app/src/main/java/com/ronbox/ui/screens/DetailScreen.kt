@@ -638,8 +638,8 @@ fun DetailScreen(viewModel: MovieViewModel) {
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Inbuilt Server URLs Selector (actual fetch hosts/mirrors/CDNs, distinct from providers)
-                    val serverList = viewModel.availableServers
+                    // Online servers selector — clean labels (Server 1, Server 2...) with ping status; offline hidden
+                    val serverList = viewModel.availableServers.filterNot { it.isReachable == false }
                     val isScanningServers = viewModel.isLoadingServers
                     if (serverList.isNotEmpty() || isScanningServers) {
                         Column(
@@ -659,7 +659,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Dns,
-                                        contentDescription = "Inbuilt Server URLs",
+                                        contentDescription = "Servers",
                                         tint = CinematicRed,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -671,7 +671,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                             color = TextPrimary
                                         )
                                         Text(
-                                            text = "Inbuilt fetch & mirror URLs",
+                                            text = "Online servers · sorted by ping",
                                             fontSize = 11.sp,
                                             color = TextSecondary
                                         )
@@ -690,7 +690,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Refresh,
-                                        contentDescription = "Re-check server URLs",
+                                        contentDescription = "Re-check servers",
                                         tint = TextSecondary,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -706,18 +706,19 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                     key = { it.id }
                                 ) { endpoint ->
                                     val isSelected = endpoint.isActive
+                                    val pingMs = endpoint.latencyMs
                                     val dotColor = when {
                                         isSelected -> Color(0xFF4ADE80)
-                                        endpoint.isReachable == true -> Color(0xFF60A5FA)
-                                        endpoint.isReachable == false -> Color(0xFFEF4444)
-                                        else -> TextSecondary
+                                        pingMs != null && pingMs < 400 -> Color(0xFF4ADE80)
+                                        pingMs != null && pingMs < 900 -> Color(0xFFFBBF24)
+                                        else -> Color(0xFF60A5FA)
                                     }
                                     Surface(
                                         onClick = {
                                             viewModel.selectInbuiltServer(endpoint)
                                             android.widget.Toast.makeText(
                                                 context,
-                                                "Server pinned: ${endpoint.hostLabel}",
+                                                "Switched to ${endpoint.displayName}",
                                                 android.widget.Toast.LENGTH_SHORT
                                             ).show()
                                         },
@@ -728,9 +729,8 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                             color = if (isSelected) CinematicRed else Color.White.copy(alpha = 0.14f)
                                         ),
                                         modifier = Modifier
-                                            .heightIn(min = 52.dp)
-                                            .widthIn(max = 260.dp)
-                                            .testTag("server_chip_${endpoint.hostLabel}")
+                                            .heightIn(min = 48.dp)
+                                            .testTag("server_chip_${endpoint.displayName.replace(" ", "_").lowercase()}")
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -745,17 +745,21 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                             )
                                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                                 Text(
-                                                    text = endpoint.hostLabel,
+                                                    text = endpoint.displayName,
                                                     color = if (isSelected) Color.White else TextPrimary,
-                                                    fontSize = 12.sp,
+                                                    fontSize = 12.5.sp,
                                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                val latencyPart = endpoint.latencyMs?.let { " · ${it}ms" }
-                                                    ?: if (endpoint.isReachable == false) " · Offline" else ""
+                                                val pingLabel = when {
+                                                    isSelected && pingMs != null -> "Active · ${pingMs}ms"
+                                                    pingMs != null -> "${pingMs}ms"
+                                                    isSelected -> "Active"
+                                                    else -> "Online"
+                                                }
                                                 Text(
-                                                    text = "${endpoint.roleLabel}$latencyPart",
+                                                    text = pingLabel,
                                                     color = if (isSelected) Color(0xFFBBF7D0) else TextSecondary,
                                                     fontSize = 10.sp,
                                                     maxLines = 1,
@@ -1165,6 +1169,8 @@ fun DetailScreen(viewModel: MovieViewModel) {
             UniversalDownloadSheet(
                 options = options,
                 actionMode = activeMode,
+                servers = viewModel.availableServers.filterNot { it.isReachable == false },
+                onSelectServer = { viewModel.selectInbuiltServer(it) },
                 resolveVariant = { opts, resId, ep -> viewModel.resolveDownloadVariant(opts, resId, ep) },
                 onDismiss = { downloadOptions = null },
                 onConfirm = { choice ->

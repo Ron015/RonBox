@@ -17,13 +17,14 @@ import java.util.concurrent.TimeUnit
 data class OttPlatform(
     val id: String,
     val name: String,
-    val iconRes: Int,
+    val iconRes: Int = 0,
     val brandColor: Color,
     val bgGradientTop: Color,
     val watchProviderId: Int? = null,
     val networkId: Int? = null,
     val companyId: Int? = null,
-    val castlePlatformId: Int? = null
+    val castlePlatformId: Int? = null,
+    val badgeText: String? = null
 )
 
 object TmdbOttService {
@@ -227,24 +228,139 @@ object TmdbOttService {
         )
     )
 
+    val extraGlobalPlatforms = listOf(
+        OttPlatform(
+            id = "anifam_hub",
+            name = "AniFam",
+            iconRes = R.drawable.ic_provider_anifam,
+            brandColor = Color(0xFFFF5E3A),
+            bgGradientTop = Color(0xFF2B120C)
+        ),
+        OttPlatform(
+            id = "hulu",
+            name = "Hulu",
+            iconRes = 0,
+            brandColor = Color(0xFF1CE783),
+            bgGradientTop = Color(0xFF072318),
+            watchProviderId = 15,
+            networkId = 453,
+            badgeText = "hulu"
+        ),
+        OttPlatform(
+            id = "paramount",
+            name = "Paramount+",
+            iconRes = 0,
+            brandColor = Color(0xFF0064FF),
+            bgGradientTop = Color(0xFF061A3A),
+            watchProviderId = 531,
+            networkId = 4330,
+            badgeText = "P+"
+        ),
+        OttPlatform(
+            id = "peacock",
+            name = "Peacock",
+            iconRes = 0,
+            brandColor = Color(0xFFF5C518),
+            bgGradientTop = Color(0xFF241E05),
+            watchProviderId = 386,
+            networkId = 3353,
+            badgeText = "PCK"
+        ),
+        OttPlatform(
+            id = "jiocinema",
+            name = "JioCinema",
+            iconRes = 0,
+            brandColor = Color(0xFFD9008D),
+            bgGradientTop = Color(0xFF29061E),
+            watchProviderId = 220,
+            badgeText = "JIO"
+        ),
+        OttPlatform(
+            id = "lionsgate",
+            name = "Lionsgate",
+            iconRes = 0,
+            brandColor = Color(0xFF3498DB),
+            bgGradientTop = Color(0xFF091B29),
+            watchProviderId = 561,
+            badgeText = "LG+"
+        ),
+        OttPlatform(
+            id = "discoveryplus",
+            name = "Discovery+",
+            iconRes = 0,
+            brandColor = Color(0xFF2175D9),
+            bgGradientTop = Color(0xFF071A33),
+            watchProviderId = 510,
+            badgeText = "d+"
+        ),
+        OttPlatform(
+            id = "mubi",
+            name = "MUBI",
+            iconRes = 0,
+            brandColor = Color(0xFF0047FF),
+            bgGradientTop = Color(0xFF050F2B),
+            watchProviderId = 11,
+            badgeText = "MUBI"
+        ),
+        OttPlatform(
+            id = "pluto_hub",
+            name = "Pluto TV",
+            iconRes = 0,
+            brandColor = Color(0xFFFFF200),
+            bgGradientTop = Color(0xFF262304),
+            badgeText = "PLUTO"
+        ),
+        OttPlatform(
+            id = "archive_hub",
+            name = "Archive",
+            iconRes = 0,
+            brandColor = Color(0xFF94A3B8),
+            bgGradientTop = Color(0xFF14181F),
+            badgeText = "IA"
+        ),
+        OttPlatform(
+            id = "castle_hub",
+            name = "Castle",
+            iconRes = R.drawable.ic_provider_castle,
+            brandColor = Color(0xFF8B5CF6),
+            bgGradientTop = Color(0xFF1A1033)
+        ),
+        OttPlatform(
+            id = "moviebox_hub",
+            name = "MovieBox",
+            iconRes = R.drawable.ic_provider_moviebox,
+            brandColor = Color(0xFFEF4444),
+            bgGradientTop = Color(0xFF260A0A)
+        )
+    )
+
+    /**
+     * Full merged OTT list combining MovieBox, Castle, MX Player, PikaShow, AniFam,
+     * Pluto TV, Internet Archive, and major global networks — without hiding Disney+,
+     * Crunchyroll, Hulu, Paramount+, Peacock, JioCinema, MUBI, etc.
+     */
     val allMergedPlatforms: List<OttPlatform> by lazy {
-        val seen = linkedSetOf<String>()
+        val seenIds = linkedSetOf<String>()
         val result = mutableListOf<OttPlatform>()
-        fun addUnique(platform: OttPlatform) {
-            val key = platform.name.lowercase()
-                .replace("+", "")
-                .replace(" ", "")
-                .replace("jiohotstar", "hotstar")
-                .replace("disneyhotstar", "hotstar")
-            if (key !in seen) {
-                seen.add(key)
+        fun addIfNew(platform: OttPlatform) {
+            if (seenIds.add(platform.id)) {
                 result.add(platform)
             }
         }
-        // Prioritize top global & anime hubs first
-        castlePlatforms.firstOrNull { it.id == "castle_crunchyroll" }?.let { addUnique(it) }
-        movieBoxPlatforms.forEach { addUnique(it) }
-        castlePlatforms.forEach { addUnique(it) }
+        // Enrich Castle's Netflix/Prime/ZEE5/MX overlaps into one strong entry each while keeping Disney+ & Crunchyroll distinct
+        movieBoxPlatforms.firstOrNull { it.id == "netflix" }?.let { addIfNew(it.copy(castlePlatformId = 5)) }
+        movieBoxPlatforms.firstOrNull { it.id == "prime" }?.let { addIfNew(it.copy(castlePlatformId = 22)) }
+        castlePlatforms.firstOrNull { it.id == "castle_disney" }?.let { addIfNew(it.copy(watchProviderId = 337, networkId = 2739)) }
+        movieBoxPlatforms.firstOrNull { it.id == "hotstar" }?.let { addIfNew(it) }
+        castlePlatforms.firstOrNull { it.id == "castle_crunchyroll" }?.let { addIfNew(it.copy(watchProviderId = 283)) }
+        extraGlobalPlatforms.firstOrNull { it.id == "anifam_hub" }?.let { addIfNew(it) }
+        movieBoxPlatforms.firstOrNull { it.id == "mxplayer" }?.let { addIfNew(it.copy(castlePlatformId = 9)) }
+        movieBoxPlatforms.firstOrNull { it.id == "pikashow" }?.let { addIfNew(it) }
+        movieBoxPlatforms.firstOrNull { it.id == "appletv" }?.let { addIfNew(it) }
+        movieBoxPlatforms.firstOrNull { it.id == "hbo" }?.let { addIfNew(it) }
+        movieBoxPlatforms.firstOrNull { it.id == "sonyliv" }?.let { addIfNew(it) }
+        movieBoxPlatforms.firstOrNull { it.id == "zee5" }?.let { addIfNew(it.copy(castlePlatformId = 20)) }
+        extraGlobalPlatforms.forEach { addIfNew(it) }
         result
     }
 

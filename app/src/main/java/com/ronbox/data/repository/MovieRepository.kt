@@ -587,7 +587,7 @@ class MovieRepository(
         }.let { com.ronbox.data.preferences.AdultContentFilter.filterSubjects(it, prefs) }
     }
 
-    private suspend fun fetchSectionsForProvider(
+    suspend fun fetchSectionsForProvider(
         provider: String,
         categoryId: Int,
         page: Int,

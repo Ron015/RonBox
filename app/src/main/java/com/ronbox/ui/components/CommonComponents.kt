@@ -6,12 +6,14 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -442,6 +444,8 @@ fun DownloadQualityPickerSheet(
     qualities: List<com.ronbox.data.model.StreamItem>,
     isLoading: Boolean = false,
     errorMessage: String? = null,
+    servers: List<com.ronbox.data.network.InbuiltServerEndpoint> = emptyList(),
+    onSelectServer: ((com.ronbox.data.network.InbuiltServerEndpoint) -> Unit)? = null,
     onSelectQuality: (com.ronbox.data.model.StreamItem) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -481,6 +485,50 @@ fun DownloadQualityPickerSheet(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            val onlineServers = remember(servers) { servers.filterNot { it.isReachable == false } }
+            if (onlineServers.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                androidx.compose.foundation.lazy.LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(onlineServers.size) { index ->
+                        val ep = onlineServers[index]
+                        val active = ep.isActive
+                        Surface(
+                            onClick = { onSelectServer?.invoke(ep) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) CinematicRed.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(
+                                width = if (active) 1.dp else 0.75.dp,
+                                color = if (active) CinematicRed else Color.White.copy(alpha = 0.14f)
+                            )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) Color(0xFF4ADE80) else Color(0xFF60A5FA))
+                                )
+                                Text(
+                                    text = ep.shortLabel(),
+                                    color = if (active) Color.White else TextSecondary,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(

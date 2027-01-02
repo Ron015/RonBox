@@ -665,26 +665,77 @@ fun OttPlatformRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp, bottom = 4.dp)
+            .padding(top = 14.dp, bottom = 6.dp)
     ) {
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(platforms, key = { it.id }) { platform ->
-                Surface(
-                    onClick = { onPlatformClick(platform) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(60.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = platform.iconRes),
-                        contentDescription = platform.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                    Surface(
+                        onClick = { onPlatformClick(platform) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (platform.iconRes != 0) Color.Transparent else platform.bgGradientTop,
+                        border = if (platform.iconRes == 0) {
+                            BorderStroke(1.dp, platform.brandColor.copy(alpha = 0.45f))
+                        } else null,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    ) {
+                        if (platform.iconRes != 0) {
+                            Image(
+                                painter = painterResource(id = platform.iconRes),
+                                contentDescription = platform.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                platform.brandColor.copy(alpha = 0.30f),
+                                                platform.bgGradientTop
+                                            )
+                                        )
+                                    )
+                            ) {
+                                Text(
+                                    text = platform.badgeText ?: platform.name.take(3).uppercase(),
+                                    color = if (platform.brandColor == Color(0xFFFFF200) || platform.brandColor == Color(0xFFF5C518)) {
+                                        platform.brandColor
+                                    } else {
+                                        Color.White
+                                    },
+                                    fontSize = when ((platform.badgeText ?: "").length) {
+                                        in 0..2 -> 17.sp
+                                        3 -> 13.sp
+                                        4 -> 11.5.sp
+                                        else -> 10.sp
+                                    },
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    letterSpacing = 0.3.sp
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = platform.name,
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
