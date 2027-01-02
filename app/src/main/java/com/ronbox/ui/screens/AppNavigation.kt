@@ -964,7 +964,7 @@ fun MainContent(viewModel: MovieViewModel) {
     BackHandler(
         enabled = activeTab == "home" &&
             viewModel.selectedSubject == null &&
-            viewModel.playInfo == null &&
+            (viewModel.playInfo == null || viewModel.isMiniPlayer) &&
             viewModel.playingDownloadedFile == null &&
             !viewModel.isPlaybackLoading
     ) {
@@ -990,7 +990,16 @@ fun MainContent(viewModel: MovieViewModel) {
             BackHandler { activeTab = "home" }
         }
         val isTopLevelTab = activeTab in listOf("home", "search", "livetv", "download", "profile")
-        val showChromeBars = !showMusicShell && !showMangaShell && viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying
+        val showChromeBars = !showMusicShell && !showMangaShell &&
+            (viewModel.playInfo == null || viewModel.isMiniPlayer) &&
+            viewModel.playingDownloadedFile == null &&
+            !viewModel.isLiveTvPlaying
+
+        LaunchedEffect(viewModel.isLiveTvPlaying, viewModel.playingDownloadedFile) {
+            if ((viewModel.isLiveTvPlaying || viewModel.playingDownloadedFile != null) && viewModel.isMiniPlayer) {
+                viewModel.closePlayer()
+            }
+        }
 
         var tabBeforeHistory by remember { mutableStateOf("home") }
         var tabBeforeSearch by remember { mutableStateOf("home") }
@@ -1091,13 +1100,16 @@ fun MainContent(viewModel: MovieViewModel) {
             DetailScreen(viewModel)
         }
 
-        // Simulated Video Player overlay
+        // Online Video Player overlay (morphs into YouTube-style in-app mini player when minimized)
         AnimatedVisibility(
             visible = viewModel.playInfo != null,
             enter = fadeIn(animationSpec = tween(120)),
             exit = fadeOut(animationSpec = tween(120))
         ) {
-            PlayerScreen(viewModel)
+            PlayerScreen(
+                viewModel = viewModel,
+                hasBottomBarInMiniMode = showChromeBars && isTopLevelTab && viewModel.selectedSubject == null
+            )
         }
 
         // Offline Download Video Player overlay

@@ -104,7 +104,7 @@ fun RonBoxTopBar(
                             "livetv" -> "Live Channels"
                             "download" -> "Download/RonBox"
                             "profile" -> "Account & Library"
-                            else -> "v2.2.3"
+                            else -> "v2.2.4"
                         }
                         if (subtitle.isNotEmpty()) {
                             Text(

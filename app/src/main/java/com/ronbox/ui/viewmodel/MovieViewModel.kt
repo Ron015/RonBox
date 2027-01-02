@@ -202,6 +202,38 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         get() = playerViewModel.isLiveTvPlaying
         set(value) { playerViewModel.isLiveTvPlaying = value }
 
+    // In-app YouTube-style mini player state (same ExoPlayer stays alive, never uses Android system PiP)
+    var isMiniPlayer by mutableStateOf(false)
+    var activePlaybackSubject by mutableStateOf<MovieSubject?>(null)
+    var activePlaybackEpisode by mutableStateOf<Episode?>(null)
+
+    fun minimizePlayer() {
+        if (playInfo == null || activeW2GRoom != null) return
+        if (selectedSubject != null) {
+            activePlaybackSubject = selectedSubject
+            activePlaybackEpisode = currentEpisode
+        }
+        isMiniPlayer = true
+    }
+
+    fun expandMiniPlayer() {
+        val snapSubject = activePlaybackSubject
+        if (snapSubject != null && selectedSubject?.id != snapSubject.id) {
+            selectedSubject = snapSubject
+            originalSubjectDetail = snapSubject
+            currentEpisode = activePlaybackEpisode
+        }
+        isMiniPlayer = false
+    }
+
+    fun closePlayer() {
+        isMiniPlayer = false
+        activePlaybackSubject = null
+        activePlaybackEpisode = null
+        playInfo = null
+        isPlaying = false
+    }
+
     // Home / Feed Delegations
     val trendingMovies: StateFlow<List<MovieSubject>> get() = homeViewModel.trendingMovies
     val categoryMovies: StateFlow<List<MovieSubject>> get() = homeViewModel.categoryMovies
@@ -740,6 +772,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         episodesList = emptyList()
         seasonsList = emptyList()
         playInfo = null
+        isMiniPlayer = false
+        activePlaybackSubject = null
+        activePlaybackEpisode = null
         isPlaying = false
 
         repository.clearCaches()
@@ -767,6 +802,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         isLoadingEpisodes = false
         currentEpisode = null
         playInfo = null
+        isMiniPlayer = false
+        activePlaybackSubject = null
+        activePlaybackEpisode = null
         isPlaying = false
         isPlaybackLoading = false
 
@@ -1666,9 +1704,19 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSubject(subject: MovieSubject) {
+        val preserveMini = isMiniPlayer && playInfo != null
+        if (preserveMini && activePlaybackSubject == null) {
+            activePlaybackSubject = selectedSubject
+            activePlaybackEpisode = currentEpisode
+        }
         maxSeasonLimitConstraint = parseMaxSeasonFromName(subject.name)
-        currentEpisode = null
-        playInfo = null
+        if (!preserveMini) {
+            currentEpisode = null
+            playInfo = null
+            activePlaybackSubject = null
+            activePlaybackEpisode = null
+            isMiniPlayer = false
+        }
         detailRecommendations = emptyList()
         episodesList = emptyList()
         seasonsList = emptyList()
@@ -2232,6 +2280,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectEpisode(episode: Episode) {
         val subject = selectedSubject ?: return
+        isMiniPlayer = false
+        activePlaybackSubject = subject
+        activePlaybackEpisode = episode
         isPlaying = false
         isPlaybackLoading = true
         currentEpisode = episode
@@ -2697,6 +2748,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun selectMovieDirect() {
         val subject = selectedSubject ?: return
+        isMiniPlayer = false
+        activePlaybackSubject = subject
+        activePlaybackEpisode = null
         if ((subject.id.startsWith("tmdb_") && !isAniFam) || subject.id.startsWith(com.ronbox.data.network.CinemetaClient.PREFIX)) {
             isPlaybackLoading = true
             selectedStream = null
@@ -3151,7 +3205,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updatePlaybackProgress(positionMs: Long, durationMs: Long) =
         playerViewModel.updatePlaybackProgress(
-            subject = selectedSubject,
+            subject = (if (isMiniPlayer) activePlaybackSubject else null) ?: selectedSubject,
             selectedResource = selectedResource,
             isAniFam = isAniFam,
             isCastle = isCastle,

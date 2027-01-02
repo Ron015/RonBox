@@ -438,9 +438,15 @@ private fun ZoomModeQuickActionButton(
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerScreen(viewModel: MovieViewModel) {
+fun PlayerScreen(
+    viewModel: MovieViewModel,
+    hasBottomBarInMiniMode: Boolean = false
+) {
     val playInfo = viewModel.playInfo ?: return
-    val subject = viewModel.selectedSubject ?: return
+    val isMiniMode = viewModel.isMiniPlayer && viewModel.activeW2GRoom == null
+    val subject = (if (isMiniMode) viewModel.activePlaybackSubject else null)
+        ?: viewModel.selectedSubject
+        ?: return
     val context = LocalContext.current
 
     val selectedStream = viewModel.selectedStream
@@ -580,7 +586,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = !isMiniMode) {
         if (activeSheet != null) {
             activeSheet = null
         } else if (isDownloadSelectionMode) {
@@ -591,17 +597,18 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, true)
             }
-        } else {
-            if (viewModel.activeW2GRoom != null) {
-                viewModel.leaveActiveW2GRoom()
-                viewModel.selectedSubject = null
-            }
-            viewModel.playInfo = null
+        } else if (viewModel.activeW2GRoom != null) {
+            viewModel.leaveActiveW2GRoom()
+            viewModel.selectedSubject = null
+            viewModel.closePlayer()
             val activity = context as? android.app.Activity
             if (activity != null) {
                 activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, true)
             }
+        } else {
+            // Like YouTube: Back minimizes into the in-app mini player without stopping playback
+            viewModel.minimizePlayer()
         }
     }
 
@@ -1515,9 +1522,146 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
+    var miniTransitionCount by remember { mutableStateOf(0) }
+    LaunchedEffect(isMiniMode) {
+        val activity = context as? android.app.Activity ?: return@LaunchedEffect
+        if (isMiniMode) {
+            miniTransitionCount++
+            activeSheet = null
+            showPlayerDownloadQualitySheet = false
+            isDownloadSelectionMode = false
+            isScreenLocked = false
+            com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, true)
+            if (configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            kotlinx.coroutines.delay(400L)
+            if (viewModel.isMiniPlayer) {
+                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        } else if (miniTransitionCount > 0) {
+            isControllerVisible = true
+            if (!subject.isTvShow) {
+                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, false)
+            } else {
+                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, true)
+            }
+        }
+    }
+
     val activity = context as? android.app.Activity
     val isInPip = activity?.isInPictureInPictureMode ?: false
 
+    val latestIsMiniMode by rememberUpdatedState(isMiniMode)
+    val latestResizeMode by rememberUpdatedState(currentResizeMode)
+    val latestControllerVisible by rememberUpdatedState(isControllerVisible)
+    val latestFullscreen by rememberUpdatedState(isFullscreen)
+
+    // Keep the exact same TextureView/PlayerView alive when morphing between expanded & mini player
+    val videoSurfaceContent = remember(exoPlayer) {
+        movableContentOf {
+            AndroidView(
+                factory = { ctx ->
+                    val view = android.view.LayoutInflater.from(ctx).inflate(com.ronbox.R.layout.texture_player_view, null) as androidx.media3.ui.PlayerView
+                    view.keepScreenOn = true
+                    view.isHapticFeedbackEnabled = false
+                    view.isSoundEffectsEnabled = false
+                    view.layoutParams = android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    view.apply {
+                        subtitleView?.setViewType(androidx.media3.ui.SubtitleView.VIEW_TYPE_CANVAS)
+                        val cleanStyle = androidx.media3.ui.CaptionStyleCompat(
+                            android.graphics.Color.WHITE,
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT,
+                            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            android.graphics.Color.BLACK,
+                            null
+                        )
+                        subtitleView?.setStyle(cleanStyle)
+                    }
+                },
+                update = { view ->
+                    mainPlayerViewRef = view
+                    if (latestIsMiniMode) {
+                        view.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        view.subtitleView?.visibility = android.view.View.GONE
+                    } else {
+                        view.subtitleView?.visibility = android.view.View.VISIBLE
+                        com.ronbox.ui.player.applyMxSubtitleAndSurfaceStyle(
+                            view = view,
+                            proState = proState,
+                            resizeMode = latestResizeMode,
+                            isControllerVisible = latestControllerVisible,
+                            isFullscreen = latestFullscreen
+                        )
+                    }
+                    if (view.player != exoPlayer) {
+                        view.player = exoPlayer
+                    }
+                },
+                onRelease = { view ->
+                    mainPlayerViewRef = null
+                    view.player = null
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (!latestIsMiniMode) {
+                            scaleX = proState.videoZoomScale
+                            scaleY = proState.videoZoomScale
+                            translationX = proState.videoPanX
+                            translationY = proState.videoPanY
+                        }
+                    }
+            )
+        }
+    }
+
+    if (isMiniMode) {
+        val activeEp = viewModel.activePlaybackEpisode ?: viewModel.currentEpisode
+        val miniSubtitle = when {
+            isBuffering -> "Buffering..."
+            subject.isTvShow && activeEp != null -> {
+                val epTitle = activeEp.title.takeIf { it.isNotBlank() && !it.equals("Episode ${activeEp.episodeNumber}", ignoreCase = true) }
+                if (epTitle != null) "S${activeEp.seasonNumber} · E${activeEp.episodeNumber} · $epTitle"
+                else "Season ${activeEp.seasonNumber} · Episode ${activeEp.episodeNumber}"
+            }
+            !viewModel.isPlaying -> "Paused"
+            else -> listOfNotNull("Playing", selectedStream?.quality?.takeIf { it.isNotBlank() }).joinToString(" · ")
+        }
+        com.ronbox.ui.player.InAppMiniPlayerBar(
+            title = subject.name,
+            subtitle = miniSubtitle,
+            posterUrl = subject.backdrop ?: subject.poster,
+            hasVideoStream = streamUrl.isNotEmpty(),
+            isPlaying = viewModel.isPlaying,
+            isBuffering = isBuffering,
+            progressMs = currentProgressMs,
+            durationMs = durationMs,
+            hasBottomBar = hasBottomBarInMiniMode,
+            onExpand = { viewModel.expandMiniPlayer() },
+            onTogglePlayPause = {
+                if (exoPlayer.isPlaying) {
+                    exoPlayer.pause()
+                    viewModel.isPlaying = false
+                } else {
+                    exoPlayer.play()
+                    viewModel.isPlaying = true
+                }
+            },
+            onClose = {
+                viewModel.closePlayer()
+                activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, true)
+            },
+            videoContent = { videoSurfaceContent() }
+        )
+    } else {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1613,55 +1757,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             }).clipToBounds()
         ) {
             if (streamUrl.isNotEmpty()) {
-                AndroidView(
-                    factory = { ctx ->
-                        val view = android.view.LayoutInflater.from(ctx).inflate(com.ronbox.R.layout.texture_player_view, null) as androidx.media3.ui.PlayerView
-                        view.keepScreenOn = true
-                        view.isHapticFeedbackEnabled = false
-                        view.isSoundEffectsEnabled = false
-                        view.layoutParams = android.view.ViewGroup.LayoutParams(
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        view.apply {
-                            subtitleView?.setViewType(androidx.media3.ui.SubtitleView.VIEW_TYPE_CANVAS)
-                            val cleanStyle = androidx.media3.ui.CaptionStyleCompat(
-                                android.graphics.Color.WHITE,
-                                android.graphics.Color.TRANSPARENT,
-                                android.graphics.Color.TRANSPARENT,
-                                androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                                android.graphics.Color.BLACK,
-                                null
-                            )
-                            subtitleView?.setStyle(cleanStyle)
-                        }
-                    },
-                    update = { view ->
-                        mainPlayerViewRef = view
-                        com.ronbox.ui.player.applyMxSubtitleAndSurfaceStyle(
-                            view = view,
-                            proState = proState,
-                            resizeMode = currentResizeMode,
-                            isControllerVisible = isControllerVisible,
-                            isFullscreen = isFullscreen
-                        )
-                        if (view.player != exoPlayer) {
-                            view.player = exoPlayer
-                        }
-                    },
-                    onRelease = { view ->
-                        mainPlayerViewRef = null
-                        view.player = null
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = proState.videoZoomScale
-                            scaleY = proState.videoZoomScale
-                            translationX = proState.videoPanX
-                            translationY = proState.videoPanY
-                        }
-                )
+                videoSurfaceContent()
             }
 
             val effectiveNightAlpha = if (proState.nightDimLevel > 0.01f) proState.nightDimLevel else if (isNightMode) 0.35f else 0f
@@ -2023,19 +2119,29 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     IconButton(onClick = {
                                         val activity = context as? android.app.Activity
                                         if (!subject.isTvShow) {
-                                            viewModel.playInfo = null
-                                            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                                            com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, true)
+                                            viewModel.minimizePlayer()
                                         } else {
                                             activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                                             com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, true)
                                         }
                                     }) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = "Exit Fullscreen",
+                                            imageVector = if (!subject.isTvShow) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = if (!subject.isTvShow) "Minimize Player" else "Exit Fullscreen",
                                             tint = Color.White
                                         )
+                                    }
+                                    if (viewModel.activeW2GRoom == null && subject.isTvShow) {
+                                        IconButton(
+                                            onClick = { viewModel.minimizePlayer() },
+                                            modifier = Modifier.testTag("player_fullscreen_minimize_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                                contentDescription = "Minimize Player",
+                                                tint = Color.White
+                                            )
+                                        }
                                     }
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Column {
@@ -2462,23 +2568,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 if (viewModel.activeW2GRoom == null) {
-                                    IconButton(onClick = {
-                                        if (viewModel.activeW2GRoom != null) {
-                                            viewModel.leaveActiveW2GRoom()
-                                            viewModel.selectedSubject = null
-                                        }
-                                        viewModel.playInfo = null
-                                        val activity = context as? android.app.Activity
-                                        if (activity != null) {
-                                            activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                                            com.ronbox.ui.player.setPlayerSystemBarsVisible(activity, true)
-                                        }
-                                    }) {
+                                    IconButton(
+                                        onClick = { viewModel.minimizePlayer() },
+                                        modifier = Modifier.testTag("player_minimize_button")
+                                    ) {
                                         Icon(
-                                            Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = "Close Player",
+                                            Icons.Filled.KeyboardArrowDown,
+                                            contentDescription = "Minimize Player",
                                             tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(26.dp)
                                         )
                                     }
                                 } else {
@@ -4662,7 +4760,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             )
         }
     }
-    if (showPlayerDownloadQualitySheet) {
+    } // End expanded player (else branch of isMiniMode)
+    if (!isMiniMode && showPlayerDownloadQualitySheet) {
         val playerDownloadQualities = remember(playInfo.streamList) {
             viewModel.filterDownloadableStreams(playInfo.streamList)
         }
