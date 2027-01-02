@@ -51,6 +51,7 @@ import com.ronbox.ui.viewmodel.MovieViewModel
 fun RonBoxTopBar(
     activeTab: String,
     isLoggedIn: Boolean,
+    onHistoryClick: () -> Unit,
     onProfileClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
@@ -103,7 +104,7 @@ fun RonBoxTopBar(
                             "search" -> "Discover & Search"
                             "livetv" -> "Live Channels"
                             "download" -> "Download/RonBox"
-                            else -> ""
+                            else -> "v2.0"
                         }
                         if (subtitle.isNotEmpty()) {
                             Text(
@@ -116,11 +117,36 @@ fun RonBoxTopBar(
                     }
                 }
 
-                // Right actions: Profile & Settings on top
+                // Right actions: History, Profile & Settings on top
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    IconButton(
+                        onClick = onHistoryClick,
+                        modifier = Modifier.testTag("top_history_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(ObsidianCard)
+                                .border(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.1f),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.History,
+                                contentDescription = "Watch History",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = onProfileClick,
                         modifier = Modifier.testTag("top_profile_button")

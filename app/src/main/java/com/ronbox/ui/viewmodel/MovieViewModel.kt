@@ -299,14 +299,60 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     var authErrorMsg by mutableStateOf("")
     var isAuthLoading by mutableStateOf(false)
 
-    // Active Provider
+    // Active UI Mode (Movie-Series, Mangas, Music) — backend always uses all providers & URLs
+    var appUiMode by mutableStateOf(prefs.appUiMode)
+        private set
+
+    // Active Provider (internal routing alias derived from appUiMode)
     var activeProvider by mutableStateOf(prefs.activeProvider)
         private set
+
+    // Safe Mode / Adult Content Filter (on by default)
+    var blockAdultContent by mutableStateOf(
+        prefs.blockAdultContent.also {
+            com.ronbox.data.preferences.AdultContentFilter.syncFromPreferences(prefs)
+        }
+    )
+        private set
+
+    // v2.0 Extra Settings
+    var wifiOnlyDownloads by mutableStateOf(prefs.wifiOnlyDownloads)
+        private set
+    var autoEnableSubtitles by mutableStateOf(prefs.autoEnableSubtitles)
+        private set
+    var preferHardwareDecoder by mutableStateOf(prefs.preferHardwareDecoder)
+        private set
+    var playerAutoPlayNext by mutableStateOf(prefs.playerAutoPlayNext)
+        private set
+
+    // Persistent Pinned Movies/Series
+    val pinnedItems: StateFlow<List<MovieSubject>>
+        get() {
+            com.ronbox.data.preferences.PinnedItemsStore.ensureLoaded(prefs.context)
+            return com.ronbox.data.preferences.PinnedItemsStore.pinnedFlow
+        }
+
+    fun isSubjectPinned(subjectId: String): Boolean {
+        com.ronbox.data.preferences.PinnedItemsStore.ensureLoaded(prefs.context)
+        return com.ronbox.data.preferences.PinnedItemsStore.isPinned(subjectId)
+    }
+
+    fun togglePinSubject(subject: MovieSubject): Boolean {
+        return com.ronbox.data.preferences.PinnedItemsStore.togglePin(prefs.context, subject)
+    }
+
+    fun removePinnedSubject(subjectId: String) {
+        com.ronbox.data.preferences.PinnedItemsStore.removePin(prefs.context, subjectId)
+    }
+
+    fun clearAllPinnedSubjects() {
+        com.ronbox.data.preferences.PinnedItemsStore.clearAll(prefs.context)
+    }
 
     val isAniList get() = prefs.isAniList
     val isHiAnime get() = prefs.isHiAnime
     val isConsumet get() = prefs.isConsumet
-    val isMangaDex get() = prefs.isMangaDex
+    val isMangaDex get() = appUiMode == PreferencesManager.MODE_MANGAS
     val isArchive: Boolean
         get() = activeProvider == PreferencesManager.PROVIDER_ARCHIVE
     val isPluto: Boolean
@@ -314,8 +360,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     val isCinemeta: Boolean
         get() = activeProvider == PreferencesManager.PROVIDER_CINEMETA
 
-    // Cross-provider available servers for the currently open movie/show
-    var availableServers by mutableStateOf<List<com.ronbox.data.network.AvailableServerMatch>>(emptyList())
+    // Real inbuilt server URLs (API mirrors / TV BFF / embed hosts / CDN edges) for the open title
+    var availableServers by mutableStateOf<List<com.ronbox.data.network.InbuiltServerEndpoint>>(emptyList())
         private set
     var isLoadingServers by mutableStateOf(false)
         private set
@@ -687,12 +733,12 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         refreshWatchlist()
     }
 
-    fun switchProvider(provider: String) {
-        if (activeProvider == provider) return
-        val oldProvider = activeProvider
-        providerSelectedTab[oldProvider] = selectedCategoryTab
-        prefs.activeProvider = provider
-        activeProvider = provider
+    fun switchAppMode(mode: String) {
+        val targetMode = if (mode in PreferencesManager.ALL_UI_MODES) mode else PreferencesManager.MODE_MOVIES_SERIES
+        if (appUiMode == targetMode) return
+        prefs.appUiMode = targetMode
+        appUiMode = targetMode
+        activeProvider = prefs.activeProvider
         enabledProviders = prefs.enabledProviders
 
         selectedSubject = null
@@ -709,19 +755,68 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         repository.clearCaches()
         homeViewModel.clearAllFeeds()
 
-        if (provider == PreferencesManager.PROVIDER_MUSIC) {
+        if (targetMode == PreferencesManager.MODE_MUSIC || targetMode == PreferencesManager.MODE_MANGAS) {
             return
         }
 
         loadActiveCategories()
-        val defaultTab = 0
-        val targetTab = providerSelectedTab[provider] ?: defaultTab
-        selectedCategoryTab = if (activeCategories.value.any { it.first == targetTab }) targetTab else (activeCategories.value.firstOrNull()?.first ?: defaultTab)
-
+        selectedCategoryTab = 0
         loadDashboardContent()
         loadSearchSuggestions()
         checkUserSession()
         refreshWatchlist()
+    }
+
+    fun switchProvider(provider: String) {
+        val mode = when (provider) {
+            PreferencesManager.PROVIDER_MUSIC -> PreferencesManager.MODE_MUSIC
+            PreferencesManager.PROVIDER_MANGADEX -> PreferencesManager.MODE_MANGAS
+            else -> PreferencesManager.MODE_MOVIES_SERIES
+        }
+        switchAppMode(mode)
+    }
+
+    fun updateBlockAdultContent(enabled: Boolean) {
+        if (blockAdultContent == enabled && prefs.blockAdultContent == enabled) return
+        prefs.blockAdultContent = enabled
+        blockAdultContent = enabled
+        com.ronbox.data.preferences.AdultContentFilter.syncFromPreferences(prefs)
+        repository.clearCaches()
+        homeViewModel.clearAllFeeds()
+        if (appUiMode == PreferencesManager.MODE_MOVIES_SERIES) {
+            loadDashboardContent()
+        }
+    }
+
+    fun updateWifiOnlyDownloads(enabled: Boolean) {
+        prefs.wifiOnlyDownloads = enabled
+        wifiOnlyDownloads = enabled
+    }
+
+    fun updateAutoEnableSubtitles(enabled: Boolean) {
+        prefs.autoEnableSubtitles = enabled
+        autoEnableSubtitles = enabled
+    }
+
+    fun updatePreferHardwareDecoder(enabled: Boolean) {
+        prefs.preferHardwareDecoder = enabled
+        preferHardwareDecoder = enabled
+    }
+
+    fun updatePlayerAutoPlayNext(enabled: Boolean) {
+        prefs.playerAutoPlayNext = enabled
+        playerAutoPlayNext = enabled
+    }
+
+    fun clearAllAppCaches(context: android.content.Context) {
+        repository.clearCaches()
+        homeViewModel.clearAllFeeds()
+        try {
+            coil.Coil.imageLoader(context).memoryCache?.clear()
+        } catch (_: Exception) {}
+        if (appUiMode == PreferencesManager.MODE_MOVIES_SERIES) {
+            loadDashboardContent()
+        }
     }
     fun loadAniFamGenres() = homeViewModel.loadAniFamGenres()
     fun loadActiveCategories() = homeViewModel.loadActiveCategories(activeProvider)
@@ -1675,35 +1770,21 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resolveAvailableServers(subject: MovieSubject, forceRefresh: Boolean = false) {
         serverSearchJob?.cancel()
-        val cached = if (!forceRefresh) com.ronbox.data.network.AvailableServersResolver.getCached(subject) else null
-        val currentProv = com.ronbox.data.network.AvailableServersResolver.detectProviderId(subject.id, activeProvider)
-        if (!cached.isNullOrEmpty() && cached.size > 1) {
-            availableServers = cached
+        val initial = com.ronbox.data.network.AvailableServersResolver.getCachedEndpoints(subject, prefs)
+        availableServers = initial
+        if (!forceRefresh && initial.any { it.isReachable != null }) {
             isLoadingServers = false
             return
         }
-        availableServers = listOf(
-            com.ronbox.data.network.AvailableServerMatch(
-                providerId = currentProv,
-                providerLabel = PreferencesManager.providerDisplayName(currentProv),
-                subject = subject,
-                score = 120,
-                isCurrent = true
-            )
-        )
         isLoadingServers = true
         serverSearchJob = viewModelScope.launch {
             try {
-                val results = com.ronbox.data.network.AvailableServersResolver.findAllServers(
+                val results = com.ronbox.data.network.AvailableServersResolver.probeInbuiltServers(
                     subject = subject,
-                    repository = repository,
                     prefs = prefs,
                     forceRefresh = forceRefresh
                 )
-                if (selectedSubject?.id == subject.id ||
-                    com.ronbox.data.network.AvailableServersResolver.cleanTitleForSearch(selectedSubject?.name.orEmpty())
-                        .equals(com.ronbox.data.network.AvailableServersResolver.cleanTitleForSearch(subject.name), ignoreCase = true)
-                ) {
+                if (selectedSubject?.id == subject.id) {
                     availableServers = results
                 }
             } finally {
@@ -1712,14 +1793,15 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectServerMatch(match: com.ronbox.data.network.AvailableServerMatch) {
-        val current = selectedSubject
-        if (current != null && current.id == match.subject.id) return
-        // Preserve full discovered server list with the newly chosen server highlighted
+    fun selectInbuiltServer(endpoint: com.ronbox.data.network.InbuiltServerEndpoint) {
+        com.ronbox.data.network.AvailableServersResolver.pinInbuiltServer(endpoint)
         availableServers = availableServers
-            .map { it.copy(isCurrent = it.subject.id == match.subject.id) }
-            .sortedWith(compareByDescending<com.ronbox.data.network.AvailableServerMatch> { it.isCurrent }.thenByDescending { it.score })
-        selectSubject(match.subject)
+            .map { it.copy(isActive = it.serverUrl.equals(endpoint.serverUrl, ignoreCase = true)) }
+            .sortedWith(
+                compareByDescending<com.ronbox.data.network.InbuiltServerEndpoint> { it.isActive }
+                    .thenByDescending { it.isReachable == true }
+                    .thenBy { it.latencyMs ?: Long.MAX_VALUE }
+            )
     }
 
     fun loadEpisodesForSeason(season: Int) {
@@ -1807,11 +1889,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
                 var targetSubjectId = subject.id
                 if (targetSubjectId.startsWith(com.ronbox.data.network.CinemetaClient.PREFIX)) {
-                    val servers = availableServers.filter { it.providerId != PreferencesManager.PROVIDER_CINEMETA }
-                        .ifEmpty {
-                            com.ronbox.data.network.AvailableServersResolver.findAllServers(subject, repository, prefs)
-                                .filter { it.providerId != PreferencesManager.PROVIDER_CINEMETA }
-                        }
+                    val servers = com.ronbox.data.network.AvailableServersResolver
+                        .findFallbackPlayableSubject(subject, repository, prefs)
                     servers.firstOrNull()?.subject?.id?.let { targetSubjectId = it }
                 }
 
@@ -1825,7 +1904,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 applyMxPlayerAudioTracks(subject)
                 selectedStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
                 val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
-                selectedSubtitle = if (isDubSelected) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
+                selectedSubtitle = if (isDubSelected || !autoEnableSubtitles) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
                 isPlaying = true
                 playInfo = resolvedPlayInfo
             } catch (e: Exception) {
@@ -2216,11 +2295,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 try {
                     val matched = if (subject.id.startsWith(com.ronbox.data.network.CinemetaClient.PREFIX)) {
-                        val candidates = availableServers.filter { it.providerId != PreferencesManager.PROVIDER_CINEMETA }
-                            .ifEmpty {
-                                com.ronbox.data.network.AvailableServersResolver.findAllServers(subject, repository, prefs)
-                                    .filter { it.providerId != PreferencesManager.PROVIDER_CINEMETA }
-                            }
+                        val candidates = com.ronbox.data.network.AvailableServersResolver
+                            .findFallbackPlayableSubject(subject, repository, prefs)
                         candidates.firstOrNull()?.subject
                     } else {
                         val searchResults = repository.search(subject.name)
@@ -2280,7 +2356,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 applyMxPlayerAudioTracks(subject)
                 selectedStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
                 val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
-                selectedSubtitle = if (isDubSelected) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
+                selectedSubtitle = if (isDubSelected || !autoEnableSubtitles) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
                 isPlaying = true
                 playInfo = resolvedPlayInfo
             } catch (e: Exception) {

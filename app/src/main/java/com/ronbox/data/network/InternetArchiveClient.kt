@@ -128,15 +128,17 @@ object InternetArchiveClient {
     private fun docToSubject(doc: JSONObject, forceTv: Boolean = false): MovieSubject? {
         val identifier = doc.optString("identifier").trim()
         if (identifier.isBlank()) return null
-        val title = when (val t = doc.opt("title")) {
-            is String -> t.trim()
-            is org.json.JSONArray -> t.optString(0).trim()
+        val rawTitle = doc.opt("title")
+        val title = (when {
+            rawTitle is String -> rawTitle.trim()
+            rawTitle is org.json.JSONArray -> rawTitle.optString(0).trim()
             else -> identifier
-        }.ifBlank { identifier }
+        }).ifBlank { identifier }
 
-        val desc = when (val d = doc.opt("description")) {
-            is String -> cleanDescription(d)
-            is org.json.JSONArray -> cleanDescription(d.optString(0))
+        val rawDesc = doc.opt("description")
+        val desc = when {
+            rawDesc is String -> cleanDescription(rawDesc)
+            rawDesc is org.json.JSONArray -> cleanDescription(rawDesc.optString(0))
             else -> ""
         }
 
@@ -317,15 +319,17 @@ object InternetArchiveClient {
 
         val isMultiEpisode = distinctStems.size >= 2 && chosenPool.size >= 2
 
-        val title = when (val t = meta?.opt("title")) {
-            is String -> t.trim()
-            is org.json.JSONArray -> t.optString(0).trim()
+        val rawMetaTitle = meta?.opt("title")
+        val title = (when {
+            rawMetaTitle is String -> rawMetaTitle.trim()
+            rawMetaTitle is org.json.JSONArray -> rawMetaTitle.optString(0).trim()
             else -> detailCache[subjectId]?.name ?: identifier
-        }.ifBlank { identifier }
+        }).ifBlank { identifier }
 
-        val desc = when (val d = meta?.opt("description")) {
-            is String -> cleanDescription(d)
-            is org.json.JSONArray -> cleanDescription(d.optString(0))
+        val rawMetaDesc = meta?.opt("description")
+        val desc = when {
+            rawMetaDesc is String -> cleanDescription(rawMetaDesc)
+            rawMetaDesc is org.json.JSONArray -> cleanDescription(rawMetaDesc.optString(0))
             else -> detailCache[subjectId]?.description.orEmpty()
         }
 

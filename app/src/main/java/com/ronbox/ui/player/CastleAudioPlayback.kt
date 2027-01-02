@@ -25,6 +25,7 @@ import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.extractor.ts.TsPayloadReader
@@ -153,8 +154,11 @@ object CastleAudioPlayback {
                     }
                     val tsExtractor = TsExtractor(
                         TsExtractor.MODE_HLS,
+                        TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
+                        SubtitleParser.Factory.UNSUPPORTED,
                         timestampAdjuster,
-                        CastleTsPayloadReaderFactory(castleAudio, delegateFactory)
+                        CastleTsPayloadReaderFactory(castleAudio, delegateFactory),
+                        TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES
                     )
                     extractorInput.resetPeekPosition()
                     val sniffed = try {

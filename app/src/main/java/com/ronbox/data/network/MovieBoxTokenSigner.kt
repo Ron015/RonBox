@@ -93,6 +93,24 @@ class MovieBoxTokenSigner(
 
         @Volatile
         private var activeTvHostIdx = 0
+
+        val API_SERVERS: List<String> get() = HOST_POOL
+        val TV_SERVERS: List<String> get() = TV_HOST_POOL
+
+        fun getActiveHost(isTvBff: Boolean = false): String {
+            val pool = if (isTvBff) TV_HOST_POOL else HOST_POOL
+            val idx = (if (isTvBff) activeTvHostIdx else activeHostIdx).coerceIn(0, pool.lastIndex)
+            return pool[idx]
+        }
+
+        fun setPreferredHost(url: String): Boolean {
+            val norm = url.trim().trimEnd('/').lowercase()
+            val apiIdx = HOST_POOL.indexOfFirst { it.trimEnd('/').lowercase() == norm }
+            val tvIdx = TV_HOST_POOL.indexOfFirst { it.trimEnd('/').lowercase() == norm }
+            if (apiIdx >= 0) activeHostIdx = apiIdx
+            if (tvIdx >= 0) activeTvHostIdx = tvIdx
+            return apiIdx >= 0 || tvIdx >= 0
+        }
     }
 
     private fun getOrCreateDeviceProfile(prefs: SharedPreferences): DeviceProfile {

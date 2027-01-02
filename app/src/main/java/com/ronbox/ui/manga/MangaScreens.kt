@@ -32,8 +32,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -569,7 +569,7 @@ private fun FeaturedMangaHero(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Read Now", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
@@ -968,7 +968,7 @@ fun MangaDetailScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (isLastRead) CinematicRed.copy(alpha = 0.16f) else ObsidianCard)
                             .clickable {
-                                onStartReading(sortedChapters, index, if (isLastRead) savedProgress?.pageIndex ?: 0 else 0)
+                                onStartReading(sortedChapters, index, if (isLastRead) savedProgress.pageIndex else 0)
                             }
                             .padding(horizontal = 12.dp, vertical = 11.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,

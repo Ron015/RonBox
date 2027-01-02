@@ -116,7 +116,7 @@ class DashDownloadEngine(
         var lastVideoBytes = if (videoPart.exists()) videoPart.length() else 0L
         var lastAudioBytes = if (hasSeparateAudio && audioPart.exists()) audioPart.length() else 0L
         var estVideoTotal = estimateTrackBytes(videoRep.bandwidth, manifest.durationSeconds)
-        var estAudioTotal = if (hasSeparateAudio) estimateTrackBytes(audioRep!!.bandwidth, manifest.durationSeconds) else 0L
+        var estAudioTotal = if (hasSeparateAudio) estimateTrackBytes(audioRep.bandwidth, manifest.durationSeconds) else 0L
 
         fun emitCombined(stage: String) {
             val dl = lastVideoBytes + lastAudioBytes
@@ -148,7 +148,7 @@ class DashDownloadEngine(
             is TrackResult.Completed -> lastVideoBytes = videoRes.bytes
         }
 
-        if (!hasSeparateAudio || audioRep == null) {
+        if (!hasSeparateAudio) {
             return Result.Completed(lastVideoBytes)
         }
 

@@ -35,13 +35,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
@@ -489,7 +489,7 @@ fun MangaReaderScreen(
                     modifier = Modifier.testTag("manga_reader_mode_toggle")
                 ) {
                     Icon(
-                        imageVector = if (readerMode == MangaReaderMode.WEBTOON) Icons.Filled.ViewAgenda else Icons.Filled.MenuBook,
+                        imageVector = if (readerMode == MangaReaderMode.WEBTOON) Icons.Filled.ViewAgenda else Icons.AutoMirrored.Filled.MenuBook,
                         contentDescription = "Reading Mode: ${readerMode.label}",
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)

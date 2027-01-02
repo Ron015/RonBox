@@ -228,7 +228,7 @@ object MangaMultiSourceClient {
                 }
             }
         }
-        return merged.values.toList()
+        return com.ronbox.data.preferences.AdultContentFilter.filterManga(merged.values.toList())
     }
 
     suspend fun fetchHomeCatalog(
@@ -273,7 +273,9 @@ object MangaMultiSourceClient {
         language: String = "en",
         sourceFilter: MangaSource = MangaSource.ALL
     ): List<MangaItem> = coroutineScope {
-        if (query.isBlank()) return@coroutineScope emptyList()
+        if (query.isBlank() || com.ronbox.data.preferences.AdultContentFilter.isBlockedQuery(query)) {
+            return@coroutineScope emptyList()
+        }
         val md = if (sourceFilter == MangaSource.ALL || sourceFilter == MangaSource.MANGADEX) {
             async { MangaDexNetworkClient.searchItems(query, language, 20) }
         } else null

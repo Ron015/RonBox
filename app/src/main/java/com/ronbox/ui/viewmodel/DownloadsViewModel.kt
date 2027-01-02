@@ -564,7 +564,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         val canMergeCurrent = currentPlayInfo?.subTitleList?.isNotEmpty() == true &&
             (currentEpisode == null || (currentEpisode.seasonNumber == seasonNumber && currentEpisode.episodeNumber == episodeNumber))
         val combined = if (canMergeCurrent) {
-            primarySubs + (currentPlayInfo?.subTitleList ?: emptyList())
+            primarySubs + currentPlayInfo.subTitleList
         } else {
             primarySubs
         }

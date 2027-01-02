@@ -20,10 +20,13 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -61,6 +64,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
     val categoryMovies by viewModel.categoryMovies.collectAsState()
     val categorySections by viewModel.categorySections.collectAsState()
     val favorites by viewModel.favoritesList.collectAsState()
+    val pinnedItems by viewModel.pinnedItems.collectAsState()
 
     var selectedCatalogSection by remember { mutableStateOf<CategorySection?>(null) }
     var filterSheetConfig by remember { mutableStateOf<Triple<Int, String, String>?>(null) }
@@ -316,24 +320,79 @@ fun HomeScreen(viewModel: MovieViewModel) {
                 }
             }
 
-            // 2. OTT Platform Icons row (MovieBox & Castle separated)
-            if (viewModel.isMovieBox) {
-                item {
-                    OttPlatformRow(
-                        platforms = TmdbOttService.movieBoxPlatforms,
-                        onPlatformClick = { platform ->
-                            selectedOttPlatform = platform
+            // 2. Merged OTT Platform Hubs row (Netflix, Crunchyroll, Prime, Disney+, Hotstar, HBO, etc.)
+            item {
+                OttPlatformRow(
+                    platforms = TmdbOttService.allMergedPlatforms,
+                    onPlatformClick = { platform ->
+                        selectedOttPlatform = platform
+                    }
+                )
+            }
+
+            // 2b. Pinned Movies & Series Row (instant access to user-pinned titles)
+            if (pinnedItems.isNotEmpty()) {
+                item(key = "pinned_movies_section") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp, bottom = 4.dp)
+                            .testTag("home_pinned_section")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PushPin,
+                                contentDescription = "Pinned",
+                                tint = AccentAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Pinned (${pinnedItems.size})",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
                         }
-                    )
-                }
-            } else if (viewModel.isCastle) {
-                item {
-                    OttPlatformRow(
-                        platforms = TmdbOttService.castlePlatforms,
-                        onPlatformClick = { platform ->
-                            selectedOttPlatform = platform
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(items = pinnedItems, key = { "pin_${it.id}" }) { pinned ->
+                                Box(modifier = Modifier.width(116.dp)) {
+                                    MovieGridItem(
+                                        movie = pinned,
+                                        onClick = { viewModel.selectSubject(pinned) }
+                                    )
+                                    Surface(
+                                        onClick = { viewModel.removePinnedSubject(pinned.id) },
+                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                        color = Color.Black.copy(alpha = 0.72f),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .minimumInteractiveComponentSize()
+                                            .padding(4.dp)
+                                            .testTag("unpin_${pinned.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Unpin ${pinned.name}",
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .padding(4.dp)
+                                                .size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    )
+                    }
                 }
             }
 

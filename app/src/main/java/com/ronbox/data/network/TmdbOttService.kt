@@ -227,7 +227,28 @@ object TmdbOttService {
         )
     )
 
-    val allPlatforms: List<OttPlatform> get() = movieBoxPlatforms
+    val allMergedPlatforms: List<OttPlatform> by lazy {
+        val seen = linkedSetOf<String>()
+        val result = mutableListOf<OttPlatform>()
+        fun addUnique(platform: OttPlatform) {
+            val key = platform.name.lowercase()
+                .replace("+", "")
+                .replace(" ", "")
+                .replace("jiohotstar", "hotstar")
+                .replace("disneyhotstar", "hotstar")
+            if (key !in seen) {
+                seen.add(key)
+                result.add(platform)
+            }
+        }
+        // Prioritize top global & anime hubs first
+        castlePlatforms.firstOrNull { it.id == "castle_crunchyroll" }?.let { addUnique(it) }
+        movieBoxPlatforms.forEach { addUnique(it) }
+        castlePlatforms.forEach { addUnique(it) }
+        result
+    }
+
+    val allPlatforms: List<OttPlatform> get() = allMergedPlatforms
 
     private fun makeRequest(url: String): String? {
         val request = Request.Builder()

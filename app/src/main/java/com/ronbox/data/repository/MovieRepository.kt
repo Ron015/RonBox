@@ -212,11 +212,13 @@ class MovieRepository(
     fun getCachedCategorySections(categoryId: Int): List<CategorySection> {
         val key = "${providerCacheKey}_$categoryId"
         val mem = memorySectionsCache[key]
-        if (!mem.isNullOrEmpty() && (!isCastle || mem.size > 1 || categoryId == 0)) return mem
+        if (!mem.isNullOrEmpty() && (!isCastle || mem.size > 1 || categoryId == 0)) {
+            return com.ronbox.data.preferences.AdultContentFilter.filterSections(mem, prefs)
+        }
         val disk = loadSectionsFromDisk(key)
         if (!disk.isNullOrEmpty() && (!isCastle || disk.size > 1 || categoryId == 0)) {
             memorySectionsCache[key] = disk
-            return disk
+            return com.ronbox.data.preferences.AdultContentFilter.filterSections(disk, prefs)
         }
         return emptyList()
     }
@@ -224,11 +226,11 @@ class MovieRepository(
     fun getCachedCategoryList(categoryId: Int): List<MovieSubject> {
         val key = "${providerCacheKey}_$categoryId"
         val mem = memoryCategoryCache[key]
-        if (!mem.isNullOrEmpty()) return mem
+        if (!mem.isNullOrEmpty()) return com.ronbox.data.preferences.AdultContentFilter.filterSubjects(mem, prefs)
         val disk = loadMoviesFromDisk(key)
         if (!disk.isNullOrEmpty()) {
             memoryCategoryCache[key] = disk
-            return disk
+            return com.ronbox.data.preferences.AdultContentFilter.filterSubjects(disk, prefs)
         }
         return emptyList()
     }
@@ -236,11 +238,11 @@ class MovieRepository(
     fun getCachedTrending(): List<MovieSubject> {
         val key = providerCacheKey
         val mem = memoryTrendingCache[key]
-        if (!mem.isNullOrEmpty()) return mem
+        if (!mem.isNullOrEmpty()) return com.ronbox.data.preferences.AdultContentFilter.filterSubjects(mem, prefs)
         val disk = loadMoviesFromDisk("trending_$key")
         if (!disk.isNullOrEmpty()) {
             memoryTrendingCache[key] = disk
-            return disk
+            return com.ronbox.data.preferences.AdultContentFilter.filterSubjects(disk, prefs)
         }
         return emptyList()
     }
@@ -449,7 +451,7 @@ class MovieRepository(
             } catch (e: Exception) {
                 cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
             }
-        }
+        }.let { com.ronbox.data.preferences.AdultContentFilter.filterSubjects(it, prefs) }
     }
 
     suspend fun getPlaylistContent(
@@ -582,7 +584,7 @@ class MovieRepository(
             } catch (e: Exception) {
                 emptyList()
             }
-        }
+        }.let { com.ronbox.data.preferences.AdultContentFilter.filterSubjects(it, prefs) }
     }
 
     private suspend fun fetchSectionsForProvider(
@@ -647,19 +649,20 @@ class MovieRepository(
         val cacheKey = "${providerKey}_$categoryId"
         val cached = if (page == 1) getCachedCategorySections(categoryId) else (memorySectionsCache[cacheKey] ?: emptyList())
 
-        // Multi-provider home: merge rails from every enabled source
-        val enabled = prefs?.enabledProviders.orEmpty()
-        if (prefs?.activeProvider != PreferencesManager.PROVIDER_MUSIC && enabled.size > 1 && (categoryId == 0 || categoryId == 2)) {
+        // Unified global Movie-Series feed: always merge rails across ALL backends silently
+        val allVideoBackends = PreferencesManager.ALL_VIDEO_PROVIDERS
+        if (prefs?.appUiMode != PreferencesManager.MODE_MUSIC &&
+            prefs?.appUiMode != PreferencesManager.MODE_MANGAS &&
+            (categoryId == 0 || categoryId == 2)
+        ) {
             try {
                 val merged = kotlinx.coroutines.coroutineScope {
-                    enabled.map { provider ->
+                    allVideoBackends.map { provider ->
                         async {
                             try {
-                                fetchSectionsForProvider(provider, categoryId, page, pageSize)
-                                    .map { sec ->
-                                        val label = PreferencesManager.providerDisplayName(provider)
-                                        sec.copy(title = if (sec.title.contains(label, true)) sec.title else "$label · ${sec.title}")
-                                    }
+                                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                                    fetchSectionsForProvider(provider, categoryId, page, pageSize)
+                                }.orEmpty()
                             } catch (_: Exception) {
                                 emptyList()
                             }
@@ -667,12 +670,45 @@ class MovieRepository(
                     }.awaitAll().flatten()
                 }
                 if (merged.isNotEmpty()) {
-                    memorySectionsCache[cacheKey] = merged
-                    if (page == 1) saveSectionsToDisk(cacheKey, merged)
-                    return@withContext merged
+                    // Merge banners first, then combine sections with matching titles cleanly
+                    val banners = merged.filter {
+                        it.type.contains("BANNER", true) || it.type.contains("SPOTLIGHT", true) || it.title.contains("Banner", true)
+                    }
+                    val bannerItems = banners.flatMap { it.items }.distinctBy { it.id }.take(14)
+                    val contentSections = LinkedHashMap<String, MutableList<MovieSubject>>()
+                    val sectionMeta = LinkedHashMap<String, CategorySection>()
+                    for (sec in merged) {
+                        if (sec.items.isEmpty()) continue
+                        val isBanner = sec.type.contains("BANNER", true) || sec.type.contains("SPOTLIGHT", true) || sec.title.contains("Banner", true)
+                        if (isBanner) continue
+                        val cleanTitle = sec.title
+                            .replace(Regex("^(?:MovieBox|Castle|AniFam|MX Player|PikaShow|Pluto TV|Internet Archive|Cinemeta|AniList|HiAnime|Consumet)\\s*[·•\\-:]\\s*", RegexOption.IGNORE_CASE), "")
+                            .trim()
+                            .ifBlank { sec.title }
+                        val key = cleanTitle.lowercase()
+                        val list = contentSections.getOrPut(key) { mutableListOf() }
+                        val existingIds = list.map { it.id }.toHashSet()
+                        for (item in sec.items) {
+                            if (existingIds.add(item.id)) list.add(item)
+                        }
+                        sectionMeta.putIfAbsent(key, sec.copy(title = cleanTitle))
+                    }
+                    val combinedList = buildList {
+                        if (bannerItems.isNotEmpty()) {
+                            add(CategorySection(title = "Trending Spotlight", type = "BANNER", items = bannerItems))
+                        }
+                        for ((key, items) in contentSections) {
+                            val meta = sectionMeta[key] ?: continue
+                            if (items.isNotEmpty()) add(meta.copy(items = items))
+                        }
+                    }
+                    val safeMerged = com.ronbox.data.preferences.AdultContentFilter.filterSections(combinedList, prefs)
+                    memorySectionsCache[cacheKey] = safeMerged
+                    if (page == 1) saveSectionsToDisk(cacheKey, safeMerged)
+                    return@withContext safeMerged
                 }
             } catch (_: Exception) {
-                // fall through to single-provider path
+                // fall through to primary backend path
             }
         }
 
@@ -818,7 +854,7 @@ class MovieRepository(
             } catch (e: Exception) {
                 cached
             }
-        }
+        }.let { com.ronbox.data.preferences.AdultContentFilter.filterSections(it, prefs) }
     }
 
     suspend fun getCategoryList(categoryId: Int, page: Int = 1, pageSize: Int = 50): List<MovieSubject> = withContext(Dispatchers.IO) {
@@ -1321,48 +1357,52 @@ class MovieRepository(
     suspend fun search(query: String, page: Int = 1): List<MovieSubject> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext emptyList()
+        if (com.ronbox.data.preferences.AdultContentFilter.isBlockedQuery(cleanQuery, prefs)) {
+            return@withContext emptyList()
+        }
 
-        val providers = when {
-            prefs?.activeProvider == PreferencesManager.PROVIDER_MUSIC -> listOf(PreferencesManager.PROVIDER_MUSIC)
-            (prefs?.enabledProviders?.size ?: 0) > 1 -> prefs!!.enabledProviders.toList()
-            else -> listOf(prefs?.activeProvider ?: PreferencesManager.PROVIDER_MOVIEBOX)
+        val providers = when (prefs?.appUiMode) {
+            PreferencesManager.MODE_MUSIC -> listOf(PreferencesManager.PROVIDER_MUSIC)
+            PreferencesManager.MODE_MANGAS -> listOf(PreferencesManager.PROVIDER_MANGADEX)
+            else -> PreferencesManager.ALL_VIDEO_PROVIDERS
         }
 
         if (providers.size == 1) {
             return@withContext searchSingleProvider(providers.first(), cleanQuery, page)
         }
 
-        // Parallel multi-provider search
+        // Parallel multi-provider search with per-backend timeout so slow mirrors never block
         val results = kotlinx.coroutines.coroutineScope {
             providers.map { provider ->
                 async {
                     try {
-                        searchSingleProvider(provider, cleanQuery, page)
+                        kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                            searchSingleProvider(provider, cleanQuery, page)
+                        }.orEmpty()
                     } catch (_: Exception) {
                         emptyList()
                     }
                 }
             }.awaitAll()
         }
-        // Merge: keep order by provider, de-dupe by name+year roughly, keep distinct ids
+        // Merge across all backends preserving distinct ids
         val seenIds = linkedSetOf<String>()
-        val seenNames = linkedSetOf<String>()
         val merged = ArrayList<MovieSubject>()
         for (list in results) {
             for (item in list) {
                 if (item.id in seenIds) continue
-                val nameKey = item.name.trim().lowercase()
-                // allow same title from different providers if ids differ — show both for choice
                 seenIds.add(item.id)
-                seenNames.add(nameKey)
                 merged.add(item)
             }
         }
-        merged
+        com.ronbox.data.preferences.AdultContentFilter.filterSubjects(merged, prefs)
     }
 
     suspend fun searchSingleProvider(provider: String, cleanQuery: String, page: Int = 1): List<MovieSubject> {
-        return when (provider) {
+        if (com.ronbox.data.preferences.AdultContentFilter.isBlockedQuery(cleanQuery, prefs)) {
+            return emptyList()
+        }
+        val raw = when (provider) {
             PreferencesManager.PROVIDER_PIKASHOW -> {
                 try { com.ronbox.data.network.PikaShowNetworkClient.searchSeries(cleanQuery) } catch (_: Exception) { emptyList() }
             }
@@ -1409,6 +1449,7 @@ class MovieRepository(
                 } catch (_: Exception) { emptyList() }
             }
         }
+        return com.ronbox.data.preferences.AdultContentFilter.filterSubjects(raw, prefs)
     }
 
 

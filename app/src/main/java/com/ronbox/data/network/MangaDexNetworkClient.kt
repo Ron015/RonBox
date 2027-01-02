@@ -133,42 +133,58 @@ object MangaDexNetworkClient {
         itemType = "MANGA"
     )
 
+    private fun ratingQuery(includeEroticaWhenAllowed: Boolean = false): String {
+        return if (com.ronbox.data.preferences.AdultContentFilter.isEnabled()) {
+            "&contentRating[]=safe"
+        } else if (includeEroticaWhenAllowed) {
+            "&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica"
+        } else {
+            "&contentRating[]=safe&contentRating[]=suggestive"
+        }
+    }
+
     private fun parseItemList(json: JSONObject?): List<MangaItem> {
         val data = json?.optJSONArray("data") ?: return emptyList()
-        return (0 until data.length()).mapNotNull { i -> data.optJSONObject(i)?.let { parseMangaItem(it) } }
+        val items = (0 until data.length()).mapNotNull { i -> data.optJSONObject(i)?.let { parseMangaItem(it) } }
+        return com.ronbox.data.preferences.AdultContentFilter.filterManga(items)
     }
 
     suspend fun searchItems(query: String, language: String = "en", limit: Int = 24): List<MangaItem> =
         withContext(Dispatchers.IO) {
-            if (query.isBlank()) return@withContext emptyList()
+            if (query.isBlank() || com.ronbox.data.preferences.AdultContentFilter.isBlockedQuery(query)) {
+                return@withContext emptyList()
+            }
             val q = URLEncoder.encode(query, "UTF-8")
+            val rating = ratingQuery()
             val langParam = if (language.isNotBlank()) "&availableTranslatedLanguage[]=${URLEncoder.encode(language, "UTF-8")}" else ""
             val primary = parseItemList(
-                get("$BASE/manga?title=$q&limit=$limit&includes[]=cover_art&includes[]=author&order[relevance]=desc&contentRating[]=safe&contentRating[]=suggestive$langParam")
+                get("$BASE/manga?title=$q&limit=$limit&includes[]=cover_art&includes[]=author&order[relevance]=desc$rating$langParam")
             )
             if (primary.isNotEmpty() || language.isBlank()) primary
             else parseItemList(
-                get("$BASE/manga?title=$q&limit=$limit&includes[]=cover_art&includes[]=author&order[relevance]=desc&contentRating[]=safe&contentRating[]=suggestive")
+                get("$BASE/manga?title=$q&limit=$limit&includes[]=cover_art&includes[]=author&order[relevance]=desc$rating")
             )
         }
 
     suspend fun popularItems(language: String = "en", limit: Int = 24): List<MangaItem> =
         withContext(Dispatchers.IO) {
+            val rating = ratingQuery()
             val langParam = if (language.isNotBlank()) "&availableTranslatedLanguage[]=${URLEncoder.encode(language, "UTF-8")}" else ""
             val primary = parseItemList(
-                get("$BASE/manga?limit=$limit&includes[]=cover_art&includes[]=author&order[followedCount]=desc&contentRating[]=safe&contentRating[]=suggestive$langParam")
+                get("$BASE/manga?limit=$limit&includes[]=cover_art&includes[]=author&order[followedCount]=desc$rating$langParam")
             )
             if (primary.isNotEmpty() || language.isBlank()) primary
             else parseItemList(
-                get("$BASE/manga?limit=$limit&includes[]=cover_art&includes[]=author&order[followedCount]=desc&contentRating[]=safe&contentRating[]=suggestive")
+                get("$BASE/manga?limit=$limit&includes[]=cover_art&includes[]=author&order[followedCount]=desc$rating")
             )
         }
 
     suspend fun latestItems(language: String = "en", limit: Int = 24): List<MangaItem> =
         withContext(Dispatchers.IO) {
+            val rating = ratingQuery()
             val langParam = if (language.isNotBlank()) "&availableTranslatedLanguage[]=${URLEncoder.encode(language, "UTF-8")}" else ""
             parseItemList(
-                get("$BASE/manga?limit=$limit&includes[]=cover_art&includes[]=author&order[latestUploadedChapter]=desc&contentRating[]=safe&contentRating[]=suggestive$langParam")
+                get("$BASE/manga?limit=$limit&includes[]=cover_art&includes[]=author&order[latestUploadedChapter]=desc$rating$langParam")
             )
         }
 
@@ -186,7 +202,7 @@ object MangaDexNetworkClient {
         val url = "$BASE/manga/$cleanId/feed?limit=$limit&offset=$offset" +
             "$langQuery&includes[]=scanlation_group" +
             "&order[chapter]=desc&order[volume]=desc" +
-            "&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica"
+            ratingQuery(includeEroticaWhenAllowed = true)
         val data = get(url)?.optJSONArray("data") ?: return@withContext emptyList()
         val chapters = mutableListOf<MangaChapter>()
         val seenNumbers = mutableSetOf<String>()

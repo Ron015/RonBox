@@ -16,8 +16,8 @@ android {
     applicationId = "com.ronbox"
     minSdk = 24
     targetSdk = 37
-    versionCode = 20
-    versionName = "1.20"
+    versionCode = 23
+    versionName = "2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

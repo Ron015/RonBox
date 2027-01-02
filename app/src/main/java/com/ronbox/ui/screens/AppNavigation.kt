@@ -992,6 +992,8 @@ fun MainContent(viewModel: MovieViewModel) {
         val isTopLevelTab = activeTab in listOf("home", "search", "livetv", "download")
         val showChromeBars = !showMusicShell && !showMangaShell && viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying
 
+        var tabBeforeHistory by remember { mutableStateOf("home") }
+
         Scaffold(
             containerColor = ObsidianDark,
             topBar = {
@@ -999,6 +1001,10 @@ fun MainContent(viewModel: MovieViewModel) {
                     RonBoxTopBar(
                         activeTab = activeTab,
                         isLoggedIn = viewModel.isLoggedIn,
+                        onHistoryClick = {
+                            tabBeforeHistory = activeTab
+                            activeTab = "history"
+                        },
                         onProfileClick = { activeTab = "profile" },
                         onSettingsClick = { activeTab = "settings" }
                     )
@@ -1038,7 +1044,10 @@ fun MainContent(viewModel: MovieViewModel) {
                             viewModel = viewModel,
                             onBack = { activeTab = "home" },
                             onNavigateToWatchlist = { activeTab = "watchlist" },
-                            onNavigateToHistory = { activeTab = "history" }
+                            onNavigateToHistory = {
+                                tabBeforeHistory = "profile"
+                                activeTab = "history"
+                            }
                         )
                         "watchlist" -> WatchlistScreen(
                             viewModel,
@@ -1046,7 +1055,10 @@ fun MainContent(viewModel: MovieViewModel) {
                         )
                         "settings" -> SettingsScreen(
                             viewModel,
-                            onNavigateToHistory = { activeTab = "history" },
+                            onNavigateToHistory = {
+                                tabBeforeHistory = "settings"
+                                activeTab = "history"
+                            },
                             onNavigateToWatchlist = { activeTab = "watchlist" },
                             onNavigateToManageCategories = { activeTab = "manage_categories" },
                             onBack = { activeTab = "home" }
@@ -1057,7 +1069,7 @@ fun MainContent(viewModel: MovieViewModel) {
                         )
                         "history" -> HistoryScreen(
                             viewModel,
-                            onBack = { activeTab = "profile" }
+                            onBack = { activeTab = tabBeforeHistory }
                         )
                     }
                 }

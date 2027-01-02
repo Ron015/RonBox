@@ -456,34 +456,21 @@ fun MusicRootShell(
             AlertDialog(
                 onDismissRequest = { showProviderDialog = false },
                 containerColor = Color(0xFF1A1A22),
-                title = { Text("Select Provider", color = Color.White, fontWeight = FontWeight.Bold) },
+                title = { Text("Select App Mode", color = Color.White, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp)
-                            .verticalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                                                val providers = listOf(
-                            Triple(PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
-                            Triple(PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam),
-                            Triple(PreferencesManager.PROVIDER_ANILIST, "AniList", R.drawable.ic_provider_anifam),
-                            Triple(PreferencesManager.PROVIDER_HIANIME, "HiAnime", R.drawable.ic_provider_anifam),
-                            Triple(PreferencesManager.PROVIDER_CONSUMET, "Consumet", R.drawable.ic_provider_moviebox),
-                            Triple(PreferencesManager.PROVIDER_MANGADEX, "Manga (Multi)", R.drawable.ic_provider_anifam),
-                            Triple(PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle),
-                            Triple(PreferencesManager.PROVIDER_MXPLAYER, "MX Player", R.drawable.ic_ott_mxplayer),
-                            Triple(PreferencesManager.PROVIDER_PIKASHOW, "PikaShow", R.drawable.ic_ott_pikashow),
-                            Triple(PreferencesManager.PROVIDER_ARCHIVE, "Internet Archive", R.drawable.ic_provider_moviebox),
-                            Triple(PreferencesManager.PROVIDER_PLUTO, "Pluto TV", R.drawable.ic_provider_moviebox),
-                            Triple(PreferencesManager.PROVIDER_CINEMETA, "Cinemeta", R.drawable.ic_provider_moviebox),
-                            Triple(PreferencesManager.PROVIDER_MUSIC, "Music", R.drawable.ic_provider_newpipe)
+                        val modes = listOf(
+                            Triple(PreferencesManager.MODE_MOVIES_SERIES, "Movie-Series", R.drawable.ic_provider_moviebox),
+                            Triple(PreferencesManager.MODE_MANGAS, "Mangas", R.drawable.ic_provider_anifam),
+                            Triple(PreferencesManager.MODE_MUSIC, "Music", R.drawable.ic_provider_newpipe)
                         )
-                        providers.forEach { prov ->
-                            val isSelected = movieViewModel.activeProvider == prov.first
+                        modes.forEach { (modeId, label, iconRes) ->
+                            val isSelected = movieViewModel.appUiMode == modeId
                             val onSelect = {
-                                movieViewModel.switchProvider(prov.first)
+                                movieViewModel.switchAppMode(modeId)
                                 showProviderDialog = false
                             }
                             Row(
@@ -498,14 +485,14 @@ fun MusicRootShell(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Image(
-                                        painter = painterResource(id = prov.third),
-                                        contentDescription = prov.second,
+                                        painter = painterResource(id = iconRes),
+                                        contentDescription = label,
                                         modifier = Modifier
                                             .size(34.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
-                                    Text(prov.second, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                 }
                                 RadioButton(
                                     selected = isSelected,

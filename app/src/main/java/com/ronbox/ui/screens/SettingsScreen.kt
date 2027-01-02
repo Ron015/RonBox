@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -244,50 +245,48 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        // Manage Providers Row
+                        // App Mode Row (Movie-Series / Mangas / Music — backend always uses all providers & URLs)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showProviderDialog = true }
-                                .padding(14.dp),
+                                .padding(14.dp)
+                                .testTag("settings_app_mode_row"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Image(
-                                    painter = painterResource(
-                                        id = when {
-                                            viewModel.isMusic -> R.drawable.ic_provider_newpipe
-                                            viewModel.isPikaShow -> R.drawable.ic_ott_pikashow
-                                            viewModel.isMxPlayer -> R.drawable.ic_ott_mxplayer
-                                            viewModel.isCastle -> R.drawable.ic_provider_castle
-                                            viewModel.isAniFam -> R.drawable.ic_provider_anifam
-                                            else -> R.drawable.ic_provider_moviebox
-                                        }
-                                    ),
-                                    contentDescription = "Active Provider",
+                                Box(
                                     modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                )
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(CinematicRed.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = when (viewModel.appUiMode) {
+                                            com.ronbox.data.preferences.PreferencesManager.MODE_MANGAS -> Icons.AutoMirrored.Filled.MenuBook
+                                            com.ronbox.data.preferences.PreferencesManager.MODE_MUSIC -> Icons.Filled.MusicNote
+                                            else -> Icons.Filled.Movie
+                                        },
+                                        contentDescription = "App Mode",
+                                        tint = CinematicRed,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(
-                                        text = "Manage Providers",
+                                        text = "App Mode",
                                         fontSize = 15.sp,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = when {
-                                            viewModel.isMusic -> "Music"
-                                            viewModel.isMultiProviderMode -> {
-                                                val names = viewModel.enabledProviders.map {
-                                                    com.ronbox.data.preferences.PreferencesManager.providerDisplayName(it)
-                                                }
-                                                "${names.size} active · " + names.joinToString(", ")
-                                            }
-                                            else -> com.ronbox.data.preferences.PreferencesManager.providerDisplayName(viewModel.activeProvider)
+                                        text = when (viewModel.appUiMode) {
+                                            com.ronbox.data.preferences.PreferencesManager.MODE_MANGAS -> "Mangas · All sources & languages active"
+                                            com.ronbox.data.preferences.PreferencesManager.MODE_MUSIC -> "Music · All audio services active"
+                                            else -> "Movie-Series · All backends & URLs active"
                                         },
                                         fontSize = 12.sp,
                                         color = TextSecondary,
@@ -297,7 +296,7 @@ fun SettingsScreen(
                             }
                             Icon(
                                 imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
+                                contentDescription = "Switch App Mode",
                                 tint = TextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1193,6 +1192,253 @@ fun SettingsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+
+                    HorizontalDivider(
+                        color = Color.White.copy(alpha = 0.06f),
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.updateBlockAdultContent(!viewModel.blockAdultContent)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("block_adult_content_row"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = "Block Adult Content",
+                            tint = if (viewModel.blockAdultContent) Color(0xFF4ADE80) else TextSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "Block Adult & 18+ Content",
+                                fontSize = 15.sp,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (viewModel.blockAdultContent) {
+                                    "Active across all providers, search & manga"
+                                } else {
+                                    "Off — explicit & 18+ titles may appear"
+                                },
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = viewModel.blockAdultContent,
+                            onCheckedChange = { viewModel.updateBlockAdultContent(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Color(0xFF16A34A)
+                            ),
+                            modifier = Modifier.testTag("block_adult_content_switch")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // v2.0 Extra Controls: Playback, Downloads, Pinned & Cache
+                val pinnedListSettings by viewModel.pinnedItems.collectAsState()
+                var showClearPinnedDialog by remember { mutableStateOf(false) }
+
+                Text(
+                    text = "V2.0 CONTROLS & STORAGE",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextSecondary.copy(alpha = 0.8f),
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Auto-play Next Episode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.updatePlayerAutoPlayNext(!viewModel.playerAutoPlayNext) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("settings_autoplay_next_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.SkipNext, contentDescription = "Auto-Play Next", tint = AccentAmber, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text("Auto-Play Next Episode", fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text("Automatically queue next episode when finished", fontSize = 12.sp, color = TextSecondary)
+                            }
+                            Switch(
+                                checked = viewModel.playerAutoPlayNext,
+                                onCheckedChange = { viewModel.updatePlayerAutoPlayNext(it) },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = CinematicRed)
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 1.dp, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        // Auto-Enable Subtitles
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.updateAutoEnableSubtitles(!viewModel.autoEnableSubtitles) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("settings_auto_subs_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Subtitles, contentDescription = "Subtitles", tint = Color(0xFF60A5FA), modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text("Auto-Enable Subtitles", fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text("Turn on English captions automatically for subbed titles", fontSize = 12.sp, color = TextSecondary)
+                            }
+                            Switch(
+                                checked = viewModel.autoEnableSubtitles,
+                                onCheckedChange = { viewModel.updateAutoEnableSubtitles(it) },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = CinematicRed)
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 1.dp, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        // Hardware Video Decoder
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.updatePreferHardwareDecoder(!viewModel.preferHardwareDecoder) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("settings_hw_decoder_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Speed, contentDescription = "Hardware Decoder", tint = Color(0xFF4ADE80), modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text("Hardware Video Decoder", fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text("Smoother 1080p/4K playback and lower battery use", fontSize = 12.sp, color = TextSecondary)
+                            }
+                            Switch(
+                                checked = viewModel.preferHardwareDecoder,
+                                onCheckedChange = { viewModel.updatePreferHardwareDecoder(it) },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = CinematicRed)
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 1.dp, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        // Wi-Fi Only Downloads
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.updateWifiOnlyDownloads(!viewModel.wifiOnlyDownloads) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("settings_wifi_only_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Wifi, contentDescription = "Wi-Fi Only", tint = Color(0xFF38BDF8), modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text("Wi-Fi Only Downloads", fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text("Pause background downloads on mobile data", fontSize = 12.sp, color = TextSecondary)
+                            }
+                            Switch(
+                                checked = viewModel.wifiOnlyDownloads,
+                                onCheckedChange = { viewModel.updateWifiOnlyDownloads(it) },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = CinematicRed)
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 1.dp, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        // Pinned Titles Manager
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = pinnedListSettings.isNotEmpty()) { showClearPinnedDialog = true }
+                                .padding(14.dp)
+                                .testTag("settings_pinned_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.PushPin, contentDescription = "Pinned Items", tint = AccentAmber, modifier = Modifier.size(22.dp))
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column {
+                                    Text("Pinned Movies & Series", fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (pinnedListSettings.isEmpty()) "None pinned yet — tap pin on any title"
+                                        else "${pinnedListSettings.size} pinned · Tap to clear all",
+                                        fontSize = 12.sp,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            if (pinnedListSettings.isNotEmpty()) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Clear Pinned", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 1.dp, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        // Clear Cache & Refresh Feeds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.clearAllAppCaches(context)
+                                    Toast.makeText(context, "Cache cleared & feeds refreshing", Toast.LENGTH_SHORT).show()
+                                }
+                                .padding(14.dp)
+                                .testTag("settings_clear_cache_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.CleaningServices, contentDescription = "Clear Cache", tint = Color(0xFFF472B6), modifier = Modifier.size(22.dp))
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column {
+                                    Text("Clear Cache & Refresh Feeds", fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                    Text("Frees image & catalog cache and reloads live data", fontSize = 12.sp, color = TextSecondary)
+                                }
+                            }
+                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                if (showClearPinnedDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showClearPinnedDialog = false },
+                        containerColor = ObsidianCard,
+                        title = { Text("Clear Pinned Titles?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                        text = { Text("Remove all ${pinnedListSettings.size} pinned movies & series from your Home screen?", color = TextSecondary) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                viewModel.clearAllPinnedSubjects()
+                                showClearPinnedDialog = false
+                                Toast.makeText(context, "Cleared pinned items", Toast.LENGTH_SHORT).show()
+                            }) {
+                                Text("Clear", color = CinematicRed, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showClearPinnedDialog = false }) {
+                                Text("Cancel", color = TextSecondary)
+                            }
+                        }
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
@@ -1379,23 +1625,30 @@ fun SettingsScreen(
                 }
 
                 if (showProviderDialog) {
-                    val draftEnabled = remember {
-                        mutableStateOf(
-                            viewModel.enabledProviders.toMutableSet().also {
-                                if (viewModel.activeProvider != com.ronbox.data.preferences.PreferencesManager.PROVIDER_MUSIC) {
-                                    it.add(viewModel.activeProvider)
-                                }
-                            }
+                    val modes = listOf(
+                        Triple(
+                            com.ronbox.data.preferences.PreferencesManager.MODE_MOVIES_SERIES,
+                            "Movie-Series",
+                            "Unified UI · All video backends, OTT hubs & URLs active"
+                        ),
+                        Triple(
+                            com.ronbox.data.preferences.PreferencesManager.MODE_MANGAS,
+                            "Mangas",
+                            "Manga reader UI · All sources & languages active"
+                        ),
+                        Triple(
+                            com.ronbox.data.preferences.PreferencesManager.MODE_MUSIC,
+                            "Music",
+                            "Music player UI · All audio services active"
                         )
-                    }
-                    val draftPrimary = remember { mutableStateOf(viewModel.activeProvider) }
+                    )
                     AlertDialog(
                         onDismissRequest = { showProviderDialog = false },
                         title = {
                             Column {
-                                Text("Providers", color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Text("Select App Mode", color = TextPrimary, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = "Select multiple to search & browse together",
+                                    text = "Switches UI only — backend always uses all sources",
                                     color = TextSecondary,
                                     fontSize = 12.sp
                                 )
@@ -1403,119 +1656,78 @@ fun SettingsScreen(
                         },
                         text = {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 420.dp)
-                                    .verticalScroll(rememberScrollState()),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                val providers = listOf(
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_ANILIST, "AniList", R.drawable.ic_provider_anifam),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_HIANIME, "HiAnime", R.drawable.ic_provider_anifam),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_CONSUMET, "Consumet", R.drawable.ic_provider_moviebox),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_MANGADEX, "Manga (Multi)", R.drawable.ic_provider_anifam),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_MXPLAYER, "MX Player", R.drawable.ic_ott_mxplayer),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_PIKASHOW, "PikaShow", R.drawable.ic_ott_pikashow),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_ARCHIVE, "Internet Archive", R.drawable.ic_provider_moviebox),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_PLUTO, "Pluto TV", R.drawable.ic_provider_moviebox),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_CINEMETA, "Cinemeta", R.drawable.ic_provider_moviebox),
-                                    Triple(com.ronbox.data.preferences.PreferencesManager.PROVIDER_MUSIC, "Music (exclusive)", R.drawable.ic_provider_newpipe)
-                                )
-                                providers.forEach { prov ->
-                                    val isMusic = prov.first == com.ronbox.data.preferences.PreferencesManager.PROVIDER_MUSIC
-                                    val isChecked = if (isMusic) {
-                                        draftPrimary.value == prov.first
-                                    } else {
-                                        draftPrimary.value != com.ronbox.data.preferences.PreferencesManager.PROVIDER_MUSIC &&
-                                            prov.first in draftEnabled.value
-                                    }
-                                    val onToggle = {
-                                        if (isMusic) {
-                                            draftPrimary.value = prov.first
-                                            draftEnabled.value = mutableSetOf()
-                                        } else {
-                                            if (draftPrimary.value == com.ronbox.data.preferences.PreferencesManager.PROVIDER_MUSIC) {
-                                                draftPrimary.value = prov.first
-                                            }
-                                            val next = draftEnabled.value.toMutableSet()
-                                            if (prov.first in next) {
-                                                if (next.size > 1) next.remove(prov.first)
-                                            } else {
-                                                next.add(prov.first)
-                                            }
-                                            if (next.isEmpty()) next.add(prov.first)
-                                            draftEnabled.value = next
-                                            if (draftPrimary.value !in next) {
-                                                draftPrimary.value = next.first()
-                                            }
-                                        }
+                                modes.forEach { (modeId, label, subtitle) ->
+                                    val isSelected = viewModel.appUiMode == modeId
+                                    val icon = when (modeId) {
+                                        com.ronbox.data.preferences.PreferencesManager.MODE_MANGAS -> Icons.AutoMirrored.Filled.MenuBook
+                                        com.ronbox.data.preferences.PreferencesManager.MODE_MUSIC -> Icons.Filled.MusicNote
+                                        else -> Icons.Filled.Movie
                                     }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (isChecked) CinematicRed.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.04f))
-                                            .clickable { onToggle() }
-                                            .padding(14.dp),
+                                            .background(if (isSelected) CinematicRed.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
+                                            .clickable {
+                                                viewModel.switchAppMode(modeId)
+                                                showProviderDialog = false
+                                            }
+                                            .padding(14.dp)
+                                            .testTag("mode_option_$modeId"),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Image(
-                                                painter = painterResource(id = prov.third),
-                                                contentDescription = prov.second,
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(
                                                 modifier = Modifier
-                                                    .size(36.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                            )
-                                            Spacer(modifier = Modifier.width(14.dp))
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (isSelected) CinematicRed.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = label,
+                                                    tint = if (isSelected) CinematicRed else TextPrimary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
                                             Column {
                                                 Text(
-                                                    text = prov.second,
+                                                    text = label,
                                                     color = TextPrimary,
                                                     fontSize = 16.sp,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
-                                                if (!isMusic && isChecked && draftPrimary.value == prov.first) {
-                                                    Text("Primary", color = CinematicRed, fontSize = 11.sp)
-                                                }
+                                                Text(
+                                                    text = subtitle,
+                                                    color = TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
                                             }
                                         }
-                                        if (isMusic) {
-                                            RadioButton(
-                                                selected = isChecked,
-                                                onClick = { onToggle() },
-                                                colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
-                                            )
-                                        } else {
-                                            Checkbox(
-                                                checked = isChecked,
-                                                onCheckedChange = { onToggle() },
-                                                colors = CheckboxDefaults.colors(checkedColor = CinematicRed)
-                                            )
-                                        }
+                                        RadioButton(
+                                            selected = isSelected,
+                                            onClick = {
+                                                viewModel.switchAppMode(modeId)
+                                                showProviderDialog = false
+                                            },
+                                            colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
+                                        )
                                     }
                                 }
                             }
                         },
                         confirmButton = {
-                            TextButton(onClick = {
-                                if (draftPrimary.value == com.ronbox.data.preferences.PreferencesManager.PROVIDER_MUSIC) {
-                                    viewModel.switchProvider(com.ronbox.data.preferences.PreferencesManager.PROVIDER_MUSIC)
-                                } else {
-                                    viewModel.setEnabledProviders(draftEnabled.value, draftPrimary.value)
-                                }
-                                showProviderDialog = false
-                            }) {
-                                Text("Apply")
-                            }
-                        },
-                        dismissButton = {
                             TextButton(onClick = { showProviderDialog = false }) {
-                                Text("Cancel", color = TextSecondary)
+                                Text("Close", color = TextSecondary)
                             }
                         },
                         containerColor = ObsidianCard

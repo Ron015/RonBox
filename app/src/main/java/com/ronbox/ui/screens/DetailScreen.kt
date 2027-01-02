@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -352,6 +353,28 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 )
                             }
                         }
+                        val pinnedList by viewModel.pinnedItems.collectAsState()
+                        val isPinned = remember(pinnedList, subject.id) {
+                            pinnedList.any { it.id == subject.id }
+                        }
+                        IconButton(
+                            onClick = {
+                                val nowPinned = viewModel.togglePinSubject(subject)
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (nowPinned) "Pinned to Home" else "Unpinned",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.testTag("detail_pin_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = if (isPinned) "Unpin" else "Pin to Home",
+                                tint = if (isPinned) AccentAmber else TextPrimary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                         IconButton(onClick = { viewModel.toggleFavorite(subject) }) {
                             Icon(
                                 imageVector = if (isFav) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -615,7 +638,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // All Available Servers Selector
+                    // Inbuilt Server URLs Selector (actual fetch hosts/mirrors/CDNs, distinct from providers)
                     val serverList = viewModel.availableServers
                     val isScanningServers = viewModel.isLoadingServers
                     if (serverList.isNotEmpty() || isScanningServers) {
@@ -636,26 +659,28 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Dns,
-                                        contentDescription = "Available Servers",
+                                        contentDescription = "Inbuilt Server URLs",
                                         tint = CinematicRed,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Text(
-                                        text = "Servers (${serverList.size})",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimary
-                                    )
+                                    Column {
+                                        Text(
+                                            text = "Servers (${serverList.size})",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "Inbuilt fetch & mirror URLs",
+                                            fontSize = 11.sp,
+                                            color = TextSecondary
+                                        )
+                                    }
                                     if (isScanningServers) {
                                         CircularProgressIndicator(
                                             color = AccentAmber,
                                             strokeWidth = 2.dp,
                                             modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Scanning…",
-                                            fontSize = 11.sp,
-                                            color = TextSecondary
                                         )
                                     }
                                 }
@@ -665,24 +690,37 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Refresh,
-                                        contentDescription = "Refresh available servers",
+                                        contentDescription = "Re-check server URLs",
                                         tint = TextSecondary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 items(
                                     items = serverList,
-                                    key = { "${it.providerId}_${it.subject.id}" }
-                                ) { match ->
-                                    val isSelected = match.isCurrent || match.subject.id == subject.id
+                                    key = { it.id }
+                                ) { endpoint ->
+                                    val isSelected = endpoint.isActive
+                                    val dotColor = when {
+                                        isSelected -> Color(0xFF4ADE80)
+                                        endpoint.isReachable == true -> Color(0xFF60A5FA)
+                                        endpoint.isReachable == false -> Color(0xFFEF4444)
+                                        else -> TextSecondary
+                                    }
                                     Surface(
-                                        onClick = { viewModel.selectServerMatch(match) },
+                                        onClick = {
+                                            viewModel.selectInbuiltServer(endpoint)
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Server pinned: ${endpoint.hostLabel}",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        },
                                         shape = RoundedCornerShape(10.dp),
                                         color = if (isSelected) CinematicRed.copy(alpha = 0.22f) else ObsidianCard,
                                         border = BorderStroke(
@@ -690,8 +728,9 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                             color = if (isSelected) CinematicRed else Color.White.copy(alpha = 0.14f)
                                         ),
                                         modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("server_chip_${match.providerId}")
+                                            .heightIn(min = 52.dp)
+                                            .widthIn(max = 260.dp)
+                                            .testTag("server_chip_${endpoint.hostLabel}")
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -702,28 +741,30 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                                 modifier = Modifier
                                                     .size(8.dp)
                                                     .clip(CircleShape)
-                                                    .background(
-                                                        if (isSelected) Color(0xFF4ADE80)
-                                                        else Color(0xFF60A5FA).copy(alpha = 0.85f)
-                                                    )
+                                                    .background(dotColor)
                                             )
                                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                                 Text(
-                                                    text = match.providerLabel,
+                                                    text = endpoint.hostLabel,
                                                     color = if (isSelected) Color.White else TextPrimary,
-                                                    fontSize = 13.sp,
+                                                    fontSize = 12.sp,
                                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
-                                                val subText = if (isSelected) {
-                                                    "Active · ${match.qualityHint.ifBlank { "Selected" }}"
-                                                } else {
-                                                    match.qualityHint.ifBlank { "Tap to switch" }
-                                                }
+                                                val latencyPart = endpoint.latencyMs?.let { " · ${it}ms" }
+                                                    ?: if (endpoint.isReachable == false) " · Offline" else ""
                                                 Text(
-                                                    text = subText,
+                                                    text = "${endpoint.roleLabel}$latencyPart",
                                                     color = if (isSelected) Color(0xFFBBF7D0) else TextSecondary,
                                                     fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = endpoint.serverUrl,
+                                                    color = TextSecondary.copy(alpha = 0.65f),
+                                                    fontSize = 9.sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -789,7 +830,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Loading qualities...", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             } else {
-                                Icon(Icons.Filled.OpenInNew, contentDescription = "Play in External Player", tint = Color(0xFF2DD4BF))
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Play in External Player", tint = Color(0xFF2DD4BF))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     "Play in External Player",
@@ -942,7 +983,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                         )
                                     } else {
                                         Icon(
-                                            Icons.Filled.OpenInNew,
+                                            Icons.AutoMirrored.Filled.OpenInNew,
                                             contentDescription = "External Player",
                                             tint = Color(0xFF2DD4BF),
                                             modifier = Modifier.size(18.dp)

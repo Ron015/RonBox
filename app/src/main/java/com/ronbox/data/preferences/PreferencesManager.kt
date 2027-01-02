@@ -23,6 +23,7 @@ class PreferencesManager(context: Context) {
         const val PROVIDER_CINEMETA = "cinemeta"
         const val KEY_ACTIVE_PROVIDER = "active_provider"
         const val KEY_ENABLED_PROVIDERS = "enabled_providers"
+        const val KEY_BLOCK_ADULT_CONTENT = "block_adult_content"
         const val KEY_SP_CODE = "sp_code"
         const val KEY_LOCAL_ISO = "custom_local_iso"
         const val KEY_LOCAL_COUNTRY = "custom_local_country"
@@ -51,6 +52,34 @@ class PreferencesManager(context: Context) {
         const val DOH_ADGUARD = "adguard"
         const val DOH_QUAD9 = "quad9"
         const val DOH_CUSTOM = "custom"
+
+        const val MODE_MOVIES_SERIES = "movie_series"
+        const val MODE_MANGAS = "mangas"
+        const val MODE_MUSIC = "music"
+        const val KEY_APP_UI_MODE = "app_ui_mode"
+
+        val ALL_UI_MODES = listOf(MODE_MOVIES_SERIES, MODE_MANGAS, MODE_MUSIC)
+
+        fun uiModeDisplayName(mode: String): String = when (mode) {
+            MODE_MANGAS -> "Mangas"
+            MODE_MUSIC -> "Music"
+            else -> "Movie-Series"
+        }
+
+        /** All movie, series, and anime backend providers always active together in Movie-Series mode. */
+        val ALL_VIDEO_PROVIDERS = listOf(
+            PROVIDER_MOVIEBOX,
+            PROVIDER_CASTLE,
+            PROVIDER_ANIFAM,
+            PROVIDER_MXPLAYER,
+            PROVIDER_PIKASHOW,
+            PROVIDER_PLUTO,
+            PROVIDER_ARCHIVE,
+            PROVIDER_CINEMETA,
+            PROVIDER_ANILIST,
+            PROVIDER_HIANIME,
+            PROVIDER_CONSUMET
+        )
 
         /** Content providers that can be combined (Music stays exclusive). */
         val ALL_CONTENT_PROVIDERS = listOf(
@@ -94,6 +123,25 @@ class PreferencesManager(context: Context) {
         get() = prefs.getString(KEY_DOH_CUSTOM_URL, "") ?: ""
         set(value) = prefs.edit().putString(KEY_DOH_CUSTOM_URL, value.trim()).apply()
 
+    var blockAdultContent: Boolean
+        get() = prefs.getBoolean(KEY_BLOCK_ADULT_CONTENT, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_BLOCK_ADULT_CONTENT, value).apply()
+            AdultContentFilter.syncFromPreferences(this)
+        }
+
+    var wifiOnlyDownloads: Boolean
+        get() = prefs.getBoolean("wifi_only_downloads", false)
+        set(value) = prefs.edit().putBoolean("wifi_only_downloads", value).apply()
+
+    var autoEnableSubtitles: Boolean
+        get() = prefs.getBoolean("auto_enable_subtitles", true)
+        set(value) = prefs.edit().putBoolean("auto_enable_subtitles", value).apply()
+
+    var preferHardwareDecoder: Boolean
+        get() = prefs.getBoolean("prefer_hardware_decoder", true)
+        set(value) = prefs.edit().putBoolean("prefer_hardware_decoder", value).apply()
+
     var mxGeoWarningShown: Boolean
         get() = prefs.getBoolean(KEY_MX_GEO_WARNING_SHOWN, false)
         set(value) = prefs.edit().putBoolean(KEY_MX_GEO_WARNING_SHOWN, value).apply()
@@ -133,82 +181,88 @@ class PreferencesManager(context: Context) {
         }
     }
 
-        private fun normalizeProvider(id: String?): String {
+    private fun normalizeProvider(id: String?): String {
         return when (id) {
             PROVIDER_MOVIEBOX, PROVIDER_ANIFAM, PROVIDER_CASTLE, PROVIDER_MXPLAYER, PROVIDER_PIKASHOW, PROVIDER_MUSIC,
-            PROVIDER_ANILIST, PROVIDER_HIANIME, PROVIDER_CONSUMET, PROVIDER_MANGADEX -> id
+            PROVIDER_ANILIST, PROVIDER_HIANIME, PROVIDER_CONSUMET, PROVIDER_MANGADEX,
+            PROVIDER_ARCHIVE, PROVIDER_PLUTO, PROVIDER_CINEMETA -> id
             else -> PROVIDER_MOVIEBOX
         }
     }
 
     /**
-     * Primary provider (used for detail/auth flows that still expect one source).
-     * Always stays in [enabledProviders].
+     * UI-only hub mode: Movie-Series, Mangas, or Music.
+     * The backend always uses all providers, services, and URLs for the chosen mode.
      */
-    var activeProvider: String
+    var appUiMode: String
         get() {
-            val saved = normalizeProvider(prefs.getString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX))
-            val enabled = enabledProviders
-            return if (saved in enabled) saved else enabled.firstOrNull() ?: PROVIDER_MOVIEBOX
+            val saved = prefs.getString(KEY_APP_UI_MODE, null)
+            if (saved in ALL_UI_MODES) return saved!!
+            return when (normalizeProvider(prefs.getString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX))) {
+                PROVIDER_MUSIC -> MODE_MUSIC
+                PROVIDER_MANGADEX -> MODE_MANGAS
+                else -> MODE_MOVIES_SERIES
+            }
         }
         set(value) {
-            val v = normalizeProvider(value)
-            prefs.edit().putString(KEY_ACTIVE_PROVIDER, v).apply()
-            // Ensure primary is always enabled
-            if (v != PROVIDER_MUSIC) {
-                val set = enabledProviders.toMutableSet()
-                set.add(v)
-                enabledProviders = set
+            val mode = if (value in ALL_UI_MODES) value else MODE_MOVIES_SERIES
+            prefs.edit().putString(KEY_APP_UI_MODE, mode).apply()
+            val mappedProvider = when (mode) {
+                MODE_MUSIC -> PROVIDER_MUSIC
+                MODE_MANGAS -> PROVIDER_MANGADEX
+                else -> PROVIDER_MOVIEBOX
             }
+            prefs.edit().putString(KEY_ACTIVE_PROVIDER, mappedProvider).apply()
+            prefs.edit().putString(KEY_ENABLED_PROVIDERS, ALL_VIDEO_PROVIDERS.joinToString(",")).apply()
         }
 
     /**
-     * Providers used together for home rails + search aggregation.
-     * Music is exclusive and not stored here.
+     * Internal primary provider used by shell routing and detail/auth helpers.
+     * Movie-Series mode always aggregates all video providers in the backend.
      */
-    var enabledProviders: Set<String>
-        get() {
-            val raw = prefs.getString(KEY_ENABLED_PROVIDERS, null)
-            if (raw.isNullOrBlank()) {
-                // migrate from single activeProvider
-                val primary = normalizeProvider(prefs.getString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX))
-                return if (primary == PROVIDER_MUSIC) setOf(PROVIDER_MOVIEBOX) else setOf(primary)
-            }
-            return raw.split(',')
-                .map { it.trim() }
-                .filter { it in ALL_CONTENT_PROVIDERS }
-                .toSet()
-                .ifEmpty { setOf(PROVIDER_MOVIEBOX) }
+    var activeProvider: String
+        get() = when (appUiMode) {
+            MODE_MUSIC -> PROVIDER_MUSIC
+            MODE_MANGAS -> PROVIDER_MANGADEX
+            else -> PROVIDER_MOVIEBOX
         }
         set(value) {
-            val cleaned = value.filter { it in ALL_CONTENT_PROVIDERS }.toSet().ifEmpty { setOf(PROVIDER_MOVIEBOX) }
-            prefs.edit().putString(KEY_ENABLED_PROVIDERS, cleaned.joinToString(",")).apply()
-            // Keep activeProvider coherent
-            val current = normalizeProvider(prefs.getString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX))
-            if (current !in cleaned && current != PROVIDER_MUSIC) {
-                prefs.edit().putString(KEY_ACTIVE_PROVIDER, cleaned.first()).apply()
+            val v = normalizeProvider(value)
+            val mode = when (v) {
+                PROVIDER_MUSIC -> MODE_MUSIC
+                PROVIDER_MANGADEX -> MODE_MANGAS
+                else -> MODE_MOVIES_SERIES
             }
+            appUiMode = mode
+        }
+
+    /**
+     * In v2.0, the Movie-Series backend always uses ALL providers, services, and URLs.
+     */
+    var enabledProviders: Set<String>
+        get() = ALL_VIDEO_PROVIDERS.toSet()
+        set(_) {
+            prefs.edit().putString(KEY_ENABLED_PROVIDERS, ALL_VIDEO_PROVIDERS.joinToString(",")).apply()
         }
 
     fun isProviderEnabled(id: String): Boolean {
-        if (id == PROVIDER_MUSIC) return activeProvider == PROVIDER_MUSIC
-        return id in enabledProviders
+        if (id == PROVIDER_MUSIC) return appUiMode == MODE_MUSIC
+        if (id == PROVIDER_MANGADEX) return appUiMode == MODE_MANGAS
+        return appUiMode == MODE_MOVIES_SERIES && id in ALL_VIDEO_PROVIDERS
     }
 
     fun toggleProvider(id: String, enabled: Boolean) {
-        if (id == PROVIDER_MUSIC) {
-            if (enabled) activeProvider = PROVIDER_MUSIC
-            return
+        if (id == PROVIDER_MUSIC && enabled) {
+            appUiMode = MODE_MUSIC
+        } else if (id == PROVIDER_MANGADEX && enabled) {
+            appUiMode = MODE_MANGAS
+        } else if (enabled) {
+            appUiMode = MODE_MOVIES_SERIES
         }
-        val set = enabledProviders.toMutableSet()
-        if (enabled) set.add(id) else set.remove(id)
-        if (set.isEmpty()) set.add(PROVIDER_MOVIEBOX)
-        enabledProviders = set
-        if (enabled) activeProvider = id
     }
 
     val isMultiProviderMode: Boolean
-        get() = activeProvider != PROVIDER_MUSIC && enabledProviders.size > 1
+        get() = appUiMode == MODE_MOVIES_SERIES
 
 
     val isAniFam: Boolean

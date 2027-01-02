@@ -9,23 +9,50 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
-data class AvailableServerMatch(
+/**
+ * Represents a real inbuilt backend URL/host (API mirror, TV BFF, VOD edge, embed host, or CDN)
+ * used to fetch or stream a title — distinct from content providers.
+ */
+data class InbuiltServerEndpoint(
+    val id: String,
+    val serverUrl: String,
+    val hostLabel: String,
+    val roleLabel: String,
     val providerId: String,
-    val providerLabel: String,
-    val subject: MovieSubject,
-    val score: Int,
-    val qualityHint: String = "",
-    val isCurrent: Boolean = false
+    val isActive: Boolean = false,
+    val isReachable: Boolean? = null,
+    val latencyMs: Long? = null,
+    val canPinHost: Boolean = false
 )
 
 /**
- * Discovers all available streaming servers/providers hosting a given movie or show
- * by querying every enabled/compatible backend in parallel and ranking matches.
+ * Internal match used only when a metadata-only item (e.g. Cinemeta/IMDb) needs to
+ * silently resolve a playable stream behind the scenes across all backends.
  */
+data class InternalBackendMatch(
+    val providerId: String,
+    val subject: MovieSubject,
+    val score: Int
+)
+
 object AvailableServersResolver {
-    private val cache = ConcurrentHashMap<String, List<AvailableServerMatch>>()
+    private val probeCache = ConcurrentHashMap<String, List<InbuiltServerEndpoint>>()
+    private val fallbackCache = ConcurrentHashMap<String, List<InternalBackendMatch>>()
+
+    private val probeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(AppDohDns)
+            .connectTimeout(3500, TimeUnit.MILLISECONDS)
+            .readTimeout(3500, TimeUnit.MILLISECONDS)
+            .followRedirects(false)
+            .build()
+    }
 
     private val stopWords = setOf(
         "the", "a", "an", "of", "and", "in", "on", "to", "for", "with", "at", "by", "from"
@@ -56,6 +83,14 @@ object AvailableServersResolver {
             .replace(Regex("\\s+"), " ")
             .trim()
             .ifBlank { raw.trim() }
+    }
+
+    private fun extractHost(url: String): String {
+        return try {
+            URI(url).host?.removePrefix("www.") ?: url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+        } catch (_: Exception) {
+            url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+        }
     }
 
     private fun normalize(raw: String): String {
@@ -89,7 +124,6 @@ object AvailableServersResolver {
             }
         }
 
-        // Boost matching year or penalize wildly wrong year when both exist
         val ty = target.year?.take(4)?.toIntOrNull()
         val cy = candidate.year?.take(4)?.toIntOrNull()
         if (ty != null && cy != null) {
@@ -101,126 +135,253 @@ object AvailableServersResolver {
                 else -> 0
             }
         }
-
-        // Slight boost if media type (movie vs TV show) matches
         if (target.isTvShow == candidate.isTvShow) score += 8
-
         return score.coerceAtLeast(0)
     }
 
-    private fun qualityHintFor(providerId: String, subject: MovieSubject): String {
-        val parts = mutableListOf<String>()
-        if (subject.dubs.isNotEmpty()) {
-            parts.add(subject.dubs.take(2).joinToString("/"))
-        } else if (subject.resourceDetectors.isNotEmpty()) {
-            parts.add(subject.resourceDetectors.first().name.take(14))
-        } else if (providerId == PreferencesManager.PROVIDER_ARCHIVE) {
-            parts.add("MP4 · Free")
-        } else if (providerId == PreferencesManager.PROVIDER_PLUTO) {
-            parts.add("HLS · Free")
-        } else if (providerId == PreferencesManager.PROVIDER_CINEMETA) {
-            parts.add("IMDb Info")
-        } else if (subject.isTvShow) {
-            parts.add("Series")
-        } else {
-            parts.add("HD")
-        }
-        return parts.joinToString(" · ")
-    }
-
-    private fun cacheKeyFor(subject: MovieSubject): String {
-        val norm = normalize(subject.name)
-        val yr = subject.year?.take(4).orEmpty()
-        return "${norm}_${yr}_${if (subject.isTvShow) "tv" else "mov"}"
-    }
-
-    fun getCached(subject: MovieSubject): List<AvailableServerMatch>? {
-        val hits = cache[cacheKeyFor(subject)] ?: return null
-        return hits.map { it.copy(isCurrent = it.subject.id == subject.id) }
-            .sortedWith(compareByDescending<AvailableServerMatch> { it.isCurrent }.thenByDescending { it.score })
-    }
-
-    suspend fun findAllServers(
+    /**
+     * Returns all real inbuilt server URLs belonging to the given title's fetch backend
+     * (API mirrors, TV BFF hosts, embed hosts, stitcher/VOD edges, CDN origins).
+     */
+    fun getInbuiltEndpointsForSubject(
         subject: MovieSubject,
-        repository: MovieRepository,
+        prefs: PreferencesManager
+    ): List<InbuiltServerEndpoint> {
+        val providerId = detectProviderId(subject.id, PreferencesManager.PROVIDER_MOVIEBOX)
+        val raw = mutableListOf<InbuiltServerEndpoint>()
+
+        fun addEndpoint(url: String, role: String, active: Boolean, canPin: Boolean = false) {
+            val clean = url.trim().trimEnd('/')
+            if (clean.isBlank() || raw.any { it.serverUrl.equals(clean, ignoreCase = true) }) return
+            val host = extractHost(clean)
+            raw.add(
+                InbuiltServerEndpoint(
+                    id = "${providerId}_$host",
+                    serverUrl = clean,
+                    hostLabel = host,
+                    roleLabel = role,
+                    providerId = providerId,
+                    isActive = active,
+                    canPinHost = canPin
+                )
+            )
+        }
+
+        when (providerId) {
+            PreferencesManager.PROVIDER_CASTLE -> {
+                val active = CastleNetworkClient.getActiveHost()
+                CastleNetworkClient.SERVER_HOSTS.forEachIndexed { idx, url ->
+                    addEndpoint(
+                        url = url,
+                        role = if (idx == 0) "Primary API" else "API Mirror ${idx + 1}",
+                        active = url.equals(active, ignoreCase = true),
+                        canPin = true
+                    )
+                }
+            }
+            PreferencesManager.PROVIDER_PIKASHOW -> {
+                addEndpoint("https://manoda.co", "Catalog API", true)
+                addEndpoint("https://quske451vub.com", "Embed Mirror 1", false)
+                addEndpoint("https://hetka452fer.com", "Embed Mirror 2", false)
+                addEndpoint("https://streamtape.site", "Stream Host", false)
+            }
+            PreferencesManager.PROVIDER_MXPLAYER -> {
+                addEndpoint("https://api.mxplayer.in", "API Endpoint", true)
+                addEndpoint("https://seo.mxplayer.in", "Catalog Mirror", false)
+                addEndpoint("https://d3sgzbosmwirao.cloudfront.net", "CloudFront CDN", false)
+            }
+            PreferencesManager.PROVIDER_PLUTO -> {
+                addEndpoint("https://service-vod.clusters.pluto.tv", "VOD API", true)
+                addEndpoint("https://boot.pluto.tv", "Session Boot", false)
+                addEndpoint("https://api.pluto.tv", "Catalog v3", false)
+                addEndpoint("https://cfd-v4-service-stitcher-use1-1.prd.pluto.tv", "HLS Stitcher 1", false)
+                addEndpoint("https://service-stitcher.clusters.pluto.tv", "HLS Stitcher 2", false)
+            }
+            PreferencesManager.PROVIDER_ARCHIVE -> {
+                addEndpoint("https://archive.org", "Origin & Stream", true)
+            }
+            PreferencesManager.PROVIDER_CINEMETA -> {
+                addEndpoint("https://v3-cinemeta.strem.io", "Metadata API", true)
+                // Also include playable movie/TV backend endpoints used to fetch streams
+                MovieBoxTokenSigner.API_SERVERS.take(3).forEachIndexed { idx, url ->
+                    addEndpoint(url, "Stream Mirror ${idx + 1}", false, canPin = true)
+                }
+            }
+            PreferencesManager.PROVIDER_ANIFAM -> {
+                addEndpoint("https://anifam.net", "Origin API", true)
+            }
+            PreferencesManager.PROVIDER_ANILIST -> {
+                addEndpoint("https://graphql.anilist.co", "GraphQL API", true)
+            }
+            PreferencesManager.PROVIDER_HIANIME -> {
+                val custom = prefs.hiAnimeBaseUrl.trim()
+                if (custom.isNotBlank()) addEndpoint(custom, "Custom Server", true)
+                addEndpoint("https://aniwatch-api-gamma-lilac.vercel.app", "Public Mirror 1", custom.isBlank())
+                addEndpoint("https://api-anime-rouge.vercel.app", "Public Mirror 2", false)
+            }
+            PreferencesManager.PROVIDER_CONSUMET -> {
+                val custom = prefs.consumetBaseUrl.trim()
+                if (custom.isNotBlank()) addEndpoint(custom, "Custom Server", true)
+                addEndpoint("https://consumet-api-tau.vercel.app", "Public Mirror", custom.isBlank())
+            }
+            else -> {
+                val activeApi = MovieBoxTokenSigner.getActiveHost(isTvBff = false)
+                val activeTv = MovieBoxTokenSigner.getActiveHost(isTvBff = true)
+                MovieBoxTokenSigner.API_SERVERS.forEachIndexed { idx, url ->
+                    addEndpoint(
+                        url = url,
+                        role = if (idx == 0) "Primary API" else "API Mirror ${idx + 1}",
+                        active = url.equals(activeApi, ignoreCase = true),
+                        canPin = true
+                    )
+                }
+                MovieBoxTokenSigner.TV_SERVERS.forEach { url ->
+                    if (raw.none { it.serverUrl.equals(url.trimEnd('/'), ignoreCase = true) }) {
+                        addEndpoint(
+                            url = url,
+                            role = "TV BFF Mirror",
+                            active = url.equals(activeTv, ignoreCase = true),
+                            canPin = true
+                        )
+                    }
+                }
+            }
+        }
+
+        // Ensure at least one endpoint is marked active
+        return if (raw.isNotEmpty() && raw.none { it.isActive }) {
+            raw.mapIndexed { idx, ep -> ep.copy(isActive = idx == 0) }
+        } else {
+            raw
+        }
+    }
+
+    fun getCachedEndpoints(subject: MovieSubject, prefs: PreferencesManager): List<InbuiltServerEndpoint> {
+        val providerId = detectProviderId(subject.id, PreferencesManager.PROVIDER_MOVIEBOX)
+        val cached = probeCache[providerId]
+        if (cached != null && cached.isNotEmpty()) {
+            val activeNow = when (providerId) {
+                PreferencesManager.PROVIDER_CASTLE -> CastleNetworkClient.getActiveHost()
+                PreferencesManager.PROVIDER_MOVIEBOX, PreferencesManager.PROVIDER_CINEMETA ->
+                    MovieBoxTokenSigner.getActiveHost(isTvBff = false)
+                else -> null
+            }
+            return if (activeNow != null) {
+                cached.map { it.copy(isActive = it.serverUrl.equals(activeNow, ignoreCase = true)) }
+            } else cached
+        }
+        return getInbuiltEndpointsForSubject(subject, prefs)
+    }
+
+    suspend fun probeInbuiltServers(
+        subject: MovieSubject,
         prefs: PreferencesManager,
         forceRefresh: Boolean = false
-    ): List<AvailableServerMatch> = withContext(Dispatchers.IO) {
-        val key = cacheKeyFor(subject)
+    ): List<InbuiltServerEndpoint> = withContext(Dispatchers.IO) {
+        val providerId = detectProviderId(subject.id, PreferencesManager.PROVIDER_MOVIEBOX)
         if (!forceRefresh) {
-            getCached(subject)?.takeIf { it.size > 1 }?.let { return@withContext it }
+            val cached = probeCache[providerId]
+            if (!cached.isNullOrEmpty() && cached.any { it.isReachable != null }) {
+                return@withContext getCachedEndpoints(subject, prefs)
+            }
         }
 
-        val currentProvider = detectProviderId(subject.id, prefs.activeProvider)
-        val cleanQuery = cleanTitleForSearch(subject.name)
+        val endpoints = getInbuiltEndpointsForSubject(subject, prefs)
+        val probed = coroutineScope {
+            endpoints.map { ep ->
+                async {
+                    val start = System.currentTimeMillis()
+                    val reachable = try {
+                        val req = Request.Builder()
+                            .url(ep.serverUrl)
+                            .head()
+                            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                            .build()
+                        probeClient.newCall(req).execute().use { resp ->
+                            resp.code in 200..499
+                        }
+                    } catch (_: Exception) {
+                        false
+                    }
+                    val ms = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                    ep.copy(isReachable = reachable, latencyMs = if (reachable) ms else null)
+                }
+            }.awaitAll()
+        }
 
-        val candidateProviders = buildList {
-            add(PreferencesManager.PROVIDER_MOVIEBOX)
-            add(PreferencesManager.PROVIDER_CASTLE)
-            add(PreferencesManager.PROVIDER_ANIFAM)
-            add(PreferencesManager.PROVIDER_MXPLAYER)
-            add(PreferencesManager.PROVIDER_PIKASHOW)
-            add(PreferencesManager.PROVIDER_PLUTO)
-            add(PreferencesManager.PROVIDER_ARCHIVE)
-            if (prefs.hiAnimeBaseUrl.isNotBlank()) add(PreferencesManager.PROVIDER_HIANIME)
-            if (prefs.consumetBaseUrl.isNotBlank()) add(PreferencesManager.PROVIDER_CONSUMET)
-        }.distinct()
+        val sorted = probed.sortedWith(
+            compareByDescending<InbuiltServerEndpoint> { it.isActive }
+                .thenByDescending { it.isReachable == true }
+                .thenBy { it.latencyMs ?: Long.MAX_VALUE }
+        )
+        probeCache[providerId] = sorted
+        sorted
+    }
+
+    fun pinInbuiltServer(endpoint: InbuiltServerEndpoint): Boolean {
+        val pinned = when (endpoint.providerId) {
+            PreferencesManager.PROVIDER_CASTLE -> CastleNetworkClient.setPreferredHost(endpoint.serverUrl)
+            PreferencesManager.PROVIDER_MOVIEBOX, PreferencesManager.PROVIDER_CINEMETA ->
+                MovieBoxTokenSigner.setPreferredHost(endpoint.serverUrl)
+            else -> true
+        }
+        if (pinned) {
+            probeCache[endpoint.providerId]?.let { existing ->
+                probeCache[endpoint.providerId] = existing
+                    .map { it.copy(isActive = it.serverUrl.equals(endpoint.serverUrl, ignoreCase = true)) }
+                    .sortedWith(
+                        compareByDescending<InbuiltServerEndpoint> { it.isActive }
+                            .thenByDescending { it.isReachable == true }
+                            .thenBy { it.latencyMs ?: Long.MAX_VALUE }
+                    )
+            }
+        }
+        return pinned
+    }
+
+    /**
+     * Silently finds a playable title across all backends when a metadata-only entry
+     * (like Cinemeta/IMDb) is played. Not displayed as "Servers" in the UI.
+     */
+    suspend fun findFallbackPlayableSubject(
+        subject: MovieSubject,
+        repository: MovieRepository,
+        prefs: PreferencesManager
+    ): List<InternalBackendMatch> = withContext(Dispatchers.IO) {
+        val key = "${normalize(subject.name)}_${subject.year?.take(4).orEmpty()}_${if (subject.isTvShow) "tv" else "mov"}"
+        fallbackCache[key]?.let { if (it.isNotEmpty()) return@withContext it }
+
+        val cleanQuery = cleanTitleForSearch(subject.name)
+        val candidateProviders = listOf(
+            PreferencesManager.PROVIDER_MOVIEBOX,
+            PreferencesManager.PROVIDER_CASTLE,
+            PreferencesManager.PROVIDER_ANIFAM,
+            PreferencesManager.PROVIDER_MXPLAYER,
+            PreferencesManager.PROVIDER_PIKASHOW,
+            PreferencesManager.PROVIDER_PLUTO,
+            PreferencesManager.PROVIDER_ARCHIVE
+        )
 
         val discovered = coroutineScope {
             candidateProviders.map { providerId ->
                 async {
                     try {
-                        val results = withTimeoutOrNull(8_000L) {
+                        val results = withTimeoutOrNull(7_000L) {
                             repository.searchSingleProvider(providerId, cleanQuery, page = 1)
                         }.orEmpty()
-
                         val best = results
-                            .map { cand -> cand to scoreMatch(subject, cand) }
-                            .filter { (_, score) -> score >= 45 }
-                            .sortedByDescending { it.second }
-                            .firstOrNull()
-
-                        if (best != null) {
-                            val (matchedSubject, score) = best
-                            AvailableServerMatch(
-                                providerId = providerId,
-                                providerLabel = PreferencesManager.providerDisplayName(providerId),
-                                subject = matchedSubject,
-                                score = score,
-                                qualityHint = qualityHintFor(providerId, matchedSubject),
-                                isCurrent = matchedSubject.id == subject.id
-                            )
-                        } else null
+                            .map { it to scoreMatch(subject, it) }
+                            .filter { (_, score) -> score >= 48 }
+                            .maxByOrNull { it.second }
+                        if (best != null) InternalBackendMatch(providerId, best.first, best.second) else null
                     } catch (_: Exception) {
                         null
                     }
                 }
-            }.awaitAll().filterNotNull()
+            }.awaitAll().filterNotNull().sortedByDescending { it.score }
         }
 
-        // Always keep the current subject's origin server present so users never lose it
-        val mergedByProvider = LinkedHashMap<String, AvailableServerMatch>()
-        mergedByProvider[currentProvider] = AvailableServerMatch(
-            providerId = currentProvider,
-            providerLabel = PreferencesManager.providerDisplayName(currentProvider),
-            subject = subject,
-            score = 120,
-            qualityHint = qualityHintFor(currentProvider, subject),
-            isCurrent = true
-        )
-        for (match in discovered) {
-            val existing = mergedByProvider[match.providerId]
-            if (existing == null || (!existing.isCurrent && match.score > existing.score)) {
-                mergedByProvider[match.providerId] = match
-            }
-        }
-
-        val finalList = mergedByProvider.values
-            .sortedWith(compareByDescending<AvailableServerMatch> { it.isCurrent }.thenByDescending { it.score })
-
-        if (finalList.size > 1) {
-            cache[key] = finalList
-        }
-        finalList
+        if (discovered.isNotEmpty()) fallbackCache[key] = discovered
+        discovered
     }
 }

@@ -49,6 +49,23 @@ object CastleNetworkClient {
     private var activeBaseUrl: String? = null
 
     @Volatile
+    private var preferredBaseUrl: String? = null
+
+    val SERVER_HOSTS: List<String> get() = BASE_URLS
+
+    fun getActiveHost(): String = activeBaseUrl ?: preferredBaseUrl ?: BASE_URLS.first()
+
+    fun setPreferredHost(url: String): Boolean {
+        val norm = url.trim().trimEnd('/').lowercase()
+        val match = BASE_URLS.firstOrNull { it.trimEnd('/').lowercase() == norm } ?: return false
+        preferredBaseUrl = match
+        if (activeBaseUrl != match) {
+            activeBaseUrl = null
+        }
+        return true
+    }
+
+    @Volatile
     private var activeAesKey: ByteArray? = null
 
     @Volatile
@@ -81,7 +98,12 @@ object CastleNetworkClient {
     private fun ensureKeysInitialized(): Boolean {
         if (activeBaseUrl != null && activeAesKey != null && activeTvAesKey != null) return true
 
-        for (host in BASE_URLS) {
+        val candidateHosts = if (preferredBaseUrl != null) {
+            listOf(preferredBaseUrl!!) + BASE_URLS.filterNot { it == preferredBaseUrl }
+        } else {
+            BASE_URLS
+        }
+        for (host in candidateHosts) {
             try {
                 // 1. Mobile Security Key (clientType 1)
                 val urlMobile = "$host/v0.1/system/getSecurityKey/1?channel=$CHANNEL&clientType=$CLIENT_TYPE&lang=$LANG"
